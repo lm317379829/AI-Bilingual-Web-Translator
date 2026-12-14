@@ -2,7 +2,7 @@
 // @name         AI 网页双语翻译
 // @name:en      AI Bilingual Web Translator (Userscript)
 // @namespace    moyi-userscript
-// @version      0.1.7
+// @version      0.1.8
 // @description  网页双语翻译，支持谷歌翻译、OpenCode Go 和自定义 OpenAI 兼容接口。
 // @description:en  Bilingual web translation with Google Translate, OpenCode Go and custom OpenAI-compatible APIs.
 // @author       墨译
@@ -2496,9 +2496,11 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
         pendingCacheWrites = [];
         void saveTranslationCache(sessionCache, writes);
       };
-      startCacheSession = async (targetLanguage) => {
-        sessionLanguage = targetLanguage;
-        sessionCache = await loadTranslationCache();
+      startCacheSession = async (config, generation) => {
+        const table = await loadTranslationCache();
+        if (generation !== pageGeneration) return;
+        sessionLanguage = translationScope(config);
+        sessionCache = table;
         pendingCacheWrites = [];
       };
       updatePageContext = () => {
@@ -2642,7 +2644,9 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
         const generation = ++pageGeneration;
         cancelInFlight();
         const config = await getConfig();
-        await startCacheSession(config.targetLanguage);
+        if (generation !== pageGeneration) return;
+        await startCacheSession(config, generation);
+        if (generation !== pageGeneration) return;
         sessionBackend = getProviderMeta(config.providerId).kind === "mt" ? "mt" : "openai";
         const candidates = findTranslationCandidates(document.body, 100);
         logger.info("content.page_translation.start", { generation, candidates: candidates.length, url: location.href });
@@ -3458,18 +3462,16 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
     }
     return map;
   };
+  const translationScope = (config) => {
+    const { targetLanguage, providerId, endpoint, model, promptStyle, useCustomPrompt, customPrompt, disableReasoning } = config;
+    const settings = isMtProviderId(providerId) ? [providerId] :
+      [providerId, endpoint, model, promptStyle, useCustomPrompt ? customPrompt : null, disableReasoning];
+    return `${targetLanguage}:${hashText(JSON.stringify(settings))}`;
+  };
   var gmFetch = (input, init) => new Promise((resolve, reject) => {
     const api = getGm();
     if (!api || typeof api.xmlhttpRequest !== "function") {
-      window.fetch(input, init).then(
-        (response) => resolve({
-          ok: response.ok,
-          status: response.status,
-          headers: { get: (name) => response.headers.get(name) },
-          text: () => response.text(),
-          json: () => response.json()
-        })
-      ).catch((error) => reject(error));
+      resolve(window.fetch(input, init));
       return;
     }
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
@@ -3485,6 +3487,9 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
     let settled = false;
     let handle = null;
     const abortFromSignal = () => {
+      if (settled) return;
+      settled = true;
+      reject(new DOMException("The operation was aborted.", "AbortError"));
       try {
         handle?.abort();
       } catch {
@@ -3536,10 +3541,6 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
       reject(error instanceof Error ? error : new TypeError("GM_xmlhttpRequest \u8C03\u7528\u5931\u8D25\u3002"));
     }
   });
-  var installFetchShim = () => {
-    const scope = globalThis;
-    scope.fetch = gmFetch;
-  };
 
   // chrome-plugin/src/service/templates.ts
   init_prompts();
@@ -3893,7 +3894,7 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
     signal?.addEventListener("abort", abortFromCaller, { once: true });
     let response;
     try {
-      response = await fetch(url, {
+      response = await gmFetch(url, {
         method: "POST",
         signal: controller.signal,
         headers: {
@@ -4042,7 +4043,7 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
     signal?.addEventListener("abort", abortFromCaller, { once: true });
     let response;
     try {
-      response = await fetch(url, {
+      response = await gmFetch(url, {
         method: "POST",
         signal: controller.signal,
         headers: {
@@ -4188,7 +4189,7 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
       }
     };
     try {
-      const response = await fetch(url, {
+      const response = await gmFetch(url, {
         method: "POST",
         signal: controller.signal,
         headers: {
@@ -4321,7 +4322,7 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
     signal?.addEventListener("abort", abortFromCaller, { once: true });
     try {
       const body = JSON.stringify([[[escapeForHtml(text)], fromLang, toLang], GOOGLE_TRANSLATE_CLIENT]);
-      const response = await fetch(endpoint, {
+      const response = await gmFetch(endpoint, {
         method: "POST",
         signal: controller.signal,
         headers: {
@@ -4452,6 +4453,7 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
   };
   var sanitizePageContext = (value) => typeof value === "string" ? value.slice(0, MAX_PAGE_CONTEXT_CHARS) : "";
   var gmStreamTranslateBatch = async (request, handlers, signal) => {
+    if (signal?.aborted) throw new DOMException("The operation was aborted.", "AbortError");
     if (!request.apiKey.trim()) throw new Error("\u8BF7\u5148\u5728\u63D2\u4EF6\u8BBE\u7F6E\u4E2D\u586B\u5199 API Key\u3002");
     if (!request.endpoint.trim()) throw new Error("\u8BF7\u5148\u586B\u5199 API Endpoint\u3002");
     if (!request.model.trim()) throw new Error("\u8BF7\u5148\u586B\u5199\u6A21\u578B\u540D\u79F0\u3002");
@@ -4464,13 +4466,12 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
         ...request,
         paragraphs,
         maxBatchSize: Math.max(paragraphs.length, 10)
-      });
+      }, signal);
       for (let i = 0; i < translations.length; i += 1) {
         if (translations[i]) handlers.onParagraph(i, translations[i]);
       }
       return { completedCount: translations.filter(Boolean).length };
     }
-    const controller = new AbortController();
     const startedAt = Date.now();
     const url = `${normalizeBaseUrl(request.endpoint)}/chat/completions`;
     const maxTokens = request.maxTokens ?? 8192;
@@ -4520,26 +4521,33 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
         signal?.removeEventListener("abort", abortFromCaller);
         outcome();
       };
-      const timeout = globalThis.setTimeout(() => controller.abort(), 3e4);
-      const abortFromCaller = () => {
-        controller.abort();
+      let handle = null;
+      const cancel = (error) => {
+        if (settled) return;
+        finish(() => reject(error));
         try {
           handle?.abort();
         } catch {
         }
       };
-      if (signal) {
-        if (signal.aborted) {
-          abortFromCaller();
-        } else {
-          signal.addEventListener("abort", abortFromCaller, { once: true });
-        }
-      }
+      const abortFromCaller = () => cancel(new DOMException("The operation was aborted.", "AbortError"));
+      const onTimeout = () => cancel(new Error("模型请求超过 30 秒，请检查接口地址、网络或模型服务。"));
+      const timeout = globalThis.setTimeout(onTimeout, 3e4);
+      signal?.addEventListener("abort", abortFromCaller, { once: true });
+      // GM reports cumulative text. The final load may contain another partial or complete frame.
+      const consumeText = (text) => {
+        if (text.length <= lastProgressLength) return;
+        sseBuffer += text.slice(lastProgressLength);
+        lastProgressLength = text.length;
+        const lines = sseBuffer.split("\n");
+        sseBuffer = lines.pop() ?? "";
+        for (const line of lines) handleSseLine(line);
+      };
       const finalizeBody = (status, bodyText, contentType) => {
         if (status < 200 || status >= 300) {
-          finish(() => throwHttpError(status, bodyText.slice(0, 300)));
-          return;
+          throwHttpError(status, bodyText.slice(0, 300));
         }
+        consumeText(bodyText);
         if (sseBuffer) {
           handleSseLine(sseBuffer);
           sseBuffer = "";
@@ -4567,7 +4575,6 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
         });
         finish(() => resolve({ completedCount }));
       };
-      let handle = null;
       try {
         handle = api.xmlhttpRequest({
           method: "POST",
@@ -4589,23 +4596,18 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
               { promptStyle: request.promptStyle, useCustomPrompt: request.useCustomPrompt, customPrompt: request.customPrompt }
             )
           }),
-          signal: controller.signal,
           onprogress: (response) => {
-            const text = response.responseText ?? "";
-            if (text.length <= lastProgressLength) return;
-            sawIncrementalText = true;
-            sseBuffer += text.slice(lastProgressLength);
-            lastProgressLength = text.length;
-            const lines = sseBuffer.split("\n");
-            sseBuffer = lines.pop() ?? "";
-            for (const line of lines) handleSseLine(line);
+            if (settled || response.status >= 400) return;
+            consumeText(response.responseText ?? "");
+            sawIncrementalText = lastProgressLength > 0;
           },
           onload: (response) => {
-            finalizeBody(
-              response.status,
-              response.responseText ?? "",
-              parseResponseContentType(response.responseHeaders)
-            );
+            if (settled) return;
+            try {
+              finalizeBody(response.status, response.responseText ?? "", parseResponseContentType(response.responseHeaders));
+            } catch (error) {
+              finish(() => reject(error));
+            }
           },
           onerror: () => {
             finish(() => reject(new TypeError("\u7F51\u7EDC\u8BF7\u6C42\u5931\u8D25\uFF08GM_xmlhttpRequest\uFF09\uFF0C\u8BF7\u68C0\u67E5\u63A5\u53E3\u5730\u5740\u4E0E\u7F51\u7EDC\u3002")));
@@ -4613,18 +4615,11 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
           onabort: () => {
             finish(() => reject(new DOMException("The operation was aborted.", "AbortError")));
           },
-          ontimeout: () => {
-            finish(() => reject(new DOMException("The operation was aborted due to timeout.", "AbortError")));
-          }
+          ontimeout: onTimeout
         });
       } catch (error) {
         finish(() => reject(error instanceof Error ? error : new TypeError("GM_xmlhttpRequest \u8C03\u7528\u5931\u8D25\u3002")));
       }
-    }).catch((error) => {
-      if (error instanceof DOMException && error.name === "AbortError") {
-        throw new Error("\u6A21\u578B\u8BF7\u6C42\u8D85\u8FC7 30 \u79D2\u4ECD\u672A\u54CD\u5E94\uFF0C\u8BF7\u68C0\u67E5 Endpoint\u3001\u7F51\u7EDC\u6216\u6A21\u578B\u670D\u52A1\u3002");
-      }
-      throw error;
     });
   };
   var parseResponseContentType = (rawHeaders) => {
@@ -4706,7 +4701,7 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
             validateEndpointUrl(endpoint);
             const url = `${normalizeBaseUrl(endpoint)}/models`;
             logger.info("background.fetch_models.start", { url });
-            const modelsResponse = await window.fetch(url, {
+            const modelsResponse = await gmFetch(url, {
               headers: providerHeaders(url, apiKey)
             });
             if (!modelsResponse.ok) {
@@ -4797,7 +4792,6 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
   var boot = async () => {
     installStorageShim();
     installBusShim();
-    installFetchShim();
     watchKeyForRemoteChanges([CONFIG_STORAGE_KEY, TRANSLATION_CACHE_KEY, "moyi-float-position"]);
     registerLocalBackground();
     if (!getGm()) {
