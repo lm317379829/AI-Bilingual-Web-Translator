@@ -2,9 +2,9 @@
 // @name         墨译 - AI 网页双语翻译 (油猴版)
 // @name:en      MoYi - AI Bilingual Web Translator (Userscript)
 // @namespace    moyi-userscript
-// @version      0.1.6
-// @description  基于大模型的沉浸式网页双语翻译：流式渲染、视口优先、上下文感知；支持 OpenAI 兼容服务商、DeepL、腾讯翻译与微软翻译。适用于 Tampermonkey/Violentmonkey 与 Via 浏览器。
-// @description:en  Immersive bilingual web translation powered by LLMs: streamed rendering, viewport-first batching, page-context awareness. Works with OpenAI-compatible providers, DeepL, Tencent TMT and Microsoft Translator.
+// @version      0.1.7
+// @description  网页双语翻译，支持谷歌翻译、OpenCode Go 和自定义 OpenAI 兼容接口。
+// @description:en  Bilingual web translation with Google Translate, OpenCode Go and custom OpenAI-compatible APIs.
 // @author       墨译
 // @license      GPL-3.0
 // @match        http://*/*
@@ -18,8 +18,8 @@
 // @connect      *
 // @run-at       document-end
 // @noframes
-// @downloadURL https://update.greasyfork.org/scripts/592835/%E5%A2%A8%E8%AF%91%20-%20AI%20%E7%BD%91%E9%A1%B5%E5%8F%8C%E8%AF%AD%E7%BF%BB%E8%AF%91%20%28%E6%B2%B9%E7%8C%B4%E7%89%88%29.user.js
-// @updateURL https://update.greasyfork.org/scripts/592835/%E5%A2%A8%E8%AF%91%20-%20AI%20%E7%BD%91%E9%A1%B5%E5%8F%8C%E8%AF%AD%E7%BF%BB%E8%AF%91%20%28%E6%B2%B9%E7%8C%B4%E7%89%88%29.meta.js
+// @downloadURL  https://raw.githubusercontent.com/lm317379829/AI-Bilingual-Web-Translator/main/Translate.js
+// @updateURL    https://raw.githubusercontent.com/lm317379829/AI-Bilingual-Web-Translator/main/Translate.js
 // ==/UserScript==
 
 "use strict";
@@ -117,7 +117,11 @@
   });
 
   // chrome-plugin/src/utils/providers.ts
-  var CUSTOM_PROVIDER_ID, CUSTOM_PROVIDER_NAME_MAX_LENGTH, CUSTOM_PROVIDER_ID_PREFIX, CUSTOM_META, BUILT_IN_PROVIDERS, ALL_PROVIDER_IDS, getProviderMeta, isBuiltInProvider, isCustomProviderId, getCustomProviderIds, createCustomProviderId, getProviderDisplayName, sanitizeProviderId, CUSTOM_PROVIDER_NAME_SAFE_CHARS, sanitizeCustomProviderName, sanitizeProviderSettings, sanitizeProviders, TENCENT_DEFAULT_REGION, resolveProviderSettings, isMtProviderId, NO_KEY_MT_PROVIDER_IDS, isNoKeyMtProviderId, isDeeplProviderId, isProviderConfigured, parseModelsPayload;
+  const GO_ID = "opencode-go";
+  const GO_BASE = "https://opencode.ai/zen/go/v1";
+  const GO_MODEL = "qwen3.8-flash";
+  const retiredProviders = new Set(["openai", "deepseek", "kimi", "minimax", "glm", "deepl", "microsoft", "tencent"]);
+  var CUSTOM_PROVIDER_ID, CUSTOM_PROVIDER_NAME_MAX_LENGTH, CUSTOM_PROVIDER_ID_PREFIX, CUSTOM_META, BUILT_IN_PROVIDERS, ALL_PROVIDER_IDS, getProviderMeta, isBuiltInProvider, isCustomProviderId, getCustomProviderIds, createCustomProviderId, getProviderDisplayName, sanitizeProviderId, CUSTOM_PROVIDER_NAME_SAFE_CHARS, sanitizeCustomProviderName, sanitizeProviderSettings, sanitizeProviders, resolveProviderSettings, isMtProviderId, isProviderConfigured, parseModelsPayload;
   var init_providers = __esm({
     "chrome-plugin/src/utils/providers.ts"() {
       "use strict";
@@ -134,60 +138,12 @@
       };
       BUILT_IN_PROVIDERS = [
         {
-          id: "openai",
-          label: "OpenAI",
-          endpoint: "https://api.openai.com/v1",
-          color: "#10a37f",
-          mark: "AI",
-          svgPath: "M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z",
-          fallbackModels: ["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini", "o4-mini"]
-        },
-        {
-          id: "deepseek",
-          label: "DeepSeek",
-          endpoint: "https://api.deepseek.com",
-          color: "#4d6bfe",
-          mark: "D",
-          svgPath: "M23.748 4.651c-.254-.124-.364.113-.512.233-.051.04-.094.09-.137.137-.372.397-.806.657-1.373.626-.829-.046-1.537.214-2.163.848-.133-.782-.575-1.248-1.247-1.548-.352-.155-.708-.311-.955-.65-.172-.24-.219-.509-.305-.774-.055-.16-.11-.323-.293-.35-.2-.031-.278.136-.356.276-.313.572-.434 1.202-.422 1.84.027 1.436.633 2.58 1.838 3.393.137.094.172.187.129.323-.082.28-.18.553-.266.833-.055.179-.137.218-.328.14a5.5 5.5 0 0 1-1.737-1.179c-.857-.828-1.631-1.743-2.597-2.46a12 12 0 0 0-.689-.47c-.985-.957.13-1.743.387-1.836.27-.098.094-.433-.778-.428-.872.003-1.67.295-2.687.685a3 3 0 0 1-.465.136 9.6 9.6 0 0 0-2.883-.101c-1.885.21-3.39 1.1-4.497 2.622C.082 8.776-.231 10.854.152 13.02c.403 2.284 1.568 4.175 3.36 5.653 1.857 1.533 3.997 2.284 6.438 2.14 1.482-.085 3.132-.284 4.994-1.86.47.234.962.328 1.78.398.629.058 1.235-.031 1.705-.129.735-.155.684-.836.418-.961-2.155-1.004-1.682-.595-2.112-.926 1.095-1.295 2.768-3.598 3.284-6.733.05-.346.115-.834.108-1.114-.004-.171.035-.238.23-.257a4.2 4.2 0 0 0 1.545-.475c1.397-.763 1.96-2.016 2.093-3.517.02-.23-.004-.467-.247-.588M11.58 18.168c-2.088-1.642-3.101-2.183-3.52-2.16-.39.024-.32.472-.234.763.09.288.207.487.371.74.114.167.192.416-.113.603-.673.416-1.842-.14-1.897-.168-1.361-.801-2.5-1.86-3.301-3.306-.775-1.393-1.225-2.888-1.299-4.482-.02-.385.094-.522.477-.592a4.7 4.7 0 0 1 1.53-.038c2.131.311 3.946 1.264 5.467 2.774.868.86 1.525 1.887 2.202 2.89.72 1.066 1.494 2.082 2.48 2.915.348.291.626.513.892.677-.802.09-2.14.109-3.055-.615zm1.001-6.44a.306.306 0 0 1 .415-.287.3.3 0 0 1 .113.074.3.3 0 0 1 .086.214c0 .17-.136.307-.308.307a.303.303 0 0 1-.306-.307m3.11 1.596c-.2.081-.4.151-.591.16a1.25 1.25 0 0 1-.798-.254c-.274-.23-.47-.358-.551-.758a1.7 1.7 0 0 1 .015-.588c.07-.327-.007-.537-.238-.727-.188-.156-.426-.199-.689-.199a.6.6 0 0 1-.254-.078.253.253 0 0 1-.114-.358 1 1 0 0 1 .192-.21c.356-.202.767-.136 1.146.016.352.144.618.408 1.001.782.392.451.462.576.685.915.176.264.336.536.446.848.066.194-.02.353-.25.45",
-          fallbackModels: ["deepseek-chat", "deepseek-reasoner"]
-        },
-        {
-          id: "kimi",
-          label: "Kimi",
-          endpoint: "https://api.moonshot.cn/v1",
-          color: "#16161a",
-          mark: "K",
-          svgPath: "M21.765.351C22.998.351 24 1.353 24 2.586S22.998 4.82 21.765 4.82h-1.974c-.15 0-.26-.12-.26-.26V2.586A2.237 2.237 0 0 1 21.765.35M9.41 13.388l8.447-8.377c.16-.16.07-.471-.14-.471h-4.55s-.1.02-.14.06l-9.099 9.029c-.14.14-.35.02-.35-.21V4.81c0-.15-.1-.27-.221-.27H.22c-.12 0-.22.12-.22.27v18.57c0 .15.1.27.22.27h3.137c.12 0 .22-.12.22-.27v-3.79c0-.08.03-.16.08-.21l2.826-2.796c.07-.07.16-.08.241-.03l7.546 5.551a8.9 8.9 0 0 0 4.018 1.493c.12.01.23-.11.23-.27V19.76c0-.14-.08-.25-.19-.26a5.8 5.8 0 0 1-2.355-.942l-6.533-4.73c-.14-.09-.15-.32-.03-.441",
-          fallbackModels: ["kimi-latest", "moonshot-v1-8k", "moonshot-v1-32k"]
-        },
-        {
-          id: "minimax",
-          label: "MiniMax",
-          endpoint: "https://api.minimaxi.com/v1",
-          color: "#f23f5d",
-          mark: "M",
-          svgPath: "M11.43 3.92a.86.86 0 1 0-1.718 0v14.236a1.999 1.999 0 0 1-3.997 0V9.022a.86.86 0 1 0-1.718 0v3.87a1.999 1.999 0 0 1-3.997 0V11.49a.57.57 0 0 1 1.139 0v1.404a.86.86 0 0 0 1.719 0V9.022a1.999 1.999 0 0 1 3.997 0v9.134a.86.86 0 0 0 1.719 0V3.92a1.998 1.998 0 1 1 3.996 0v11.788a.57.57 0 1 1-1.139 0zm10.572 3.105a2 2 0 0 0-1.999 1.997v7.63a.86.86 0 0 1-1.718 0V3.923a1.999 1.999 0 0 0-3.997 0v16.16a.86.86 0 0 1-1.719 0V18.08a.57.57 0 1 0-1.138 0v2a1.998 1.998 0 0 0 3.996 0V3.92a.86.86 0 0 1 1.719 0v12.73a1.999 1.999 0 0 0 3.996 0V9.023a.86.86 0 1 1 1.72 0v6.686a.57.57 0 0 0 1.138 0V9.022a2 2 0 0 0-1.998-1.997",
-          fallbackModels: ["MiniMax-Text-01", "abab6.5s-chat"]
-        },
-        {
-          id: "glm",
-          label: "\u667A\u8C31 GLM",
-          endpoint: "https://open.bigmodel.cn/api/paas/v4",
-          color: "#3859ff",
-          mark: "G",
-          svgPath: "M11.991 23.503a.24.24 0 0 0-.244.248a.24.24 0 0 0 .244.249a.24.24 0 0 0 .245-.249a.24.24 0 0 0-.22-.247zM9.671 5.365a1.697 1.697 0 0 1 1.099 2.132l-.071.172l-.016.04l-.018.054c-.07.16-.104.32-.104.498c-.035.71.47 1.279 1.186 1.314h.366c1.309.053 2.338 1.173 2.286 2.523c-.052 1.332-1.152 2.38-2.478 2.327h-.174c-.715.018-1.274.64-1.239 1.368c0 .124.018.23.053.337c.209.373.54.658.96.8c.75.23 1.517-.125 1.9-.782l.018-.035c.402-.64 1.17-.96 1.92-.711c.854.284 1.378 1.226 1.099 2.167a1.66 1.66 0 0 1-2.077 1.102a1.7 1.7 0 0 1-.907-.711l-.017-.035c-.2-.323-.463-.58-.851-.711l-.056-.018a1.646 1.646 0 0 0-1.954.746a1.66 1.66 0 0 1-1.065.764a1.677 1.677 0 0 1-1.989-1.279c-.209-.906.332-1.83 1.257-2.043a1.5 1.5 0 0 1 .296-.035h.018c.68-.071 1.151-.622 1.116-1.333a1.3 1.3 0 0 0-.227-.693a2.5 2.5 0 0 1-.366-1.403a2.4 2.4 0 0 1 .366-1.208c.14-.195.21-.444.227-.693c.018-.71-.506-1.261-1.186-1.332l-.07-.018a1.4 1.4 0 0 1-.299-.07l-.05-.019a1.7 1.7 0 0 1-1.047-2.114a1.68 1.68 0 0 1 2.094-1.101m-5.575 10.11c.26-.264.639-.367.994-.27s.633.379.728.74c.095.362-.007.748-.267 1.013c-.402.41-1.053.41-1.455 0a1.06 1.06 0 0 1 0-1.482zm14.845-.294c.359-.09.738.024.992.297c.254.274.344.665.237 1.025s-.396.634-.756.718c-.551.128-1.1-.22-1.23-.781a1.05 1.05 0 0 1 .757-1.26zm-.064-4.39c.314.32.49.753.49 1.206s-.176.886-.49 1.206c-.315.32-.74.5-1.185.5c-.444 0-.87-.18-1.184-.5a1.727 1.727 0 0 1 0-2.412a1.654 1.654 0 0 1 2.369 0m-11.243.163c.364.484.447 1.128.218 1.691a1.665 1.665 0 0 1-2.188.923c-.855-.36-1.26-1.358-.907-2.228a1.68 1.68 0 0 1 1.33-1.038a1.66 1.66 0 0 1 1.547.652m11.545-4.221c.368 0 .708.2.892.524s.184.724 0 1.048a1.03 1.03 0 0 1-.892.524a1.04 1.04 0 0 1-1.03-1.048a1.04 1.04 0 0 1 1.03-1.048m-14.358 0c.368 0 .707.2.891.524s.184.724 0 1.048a1.03 1.03 0 0 1-.891.524a1.04 1.04 0 0 1-1.03-1.048c0-.579.461-1.048 1.03-1.048m10.031-1.475c.925 0 1.675.764 1.675 1.706s-.75 1.705-1.675 1.705s-1.674-.763-1.674-1.705s.75-1.706 1.674-1.706m-2.626-.684c.362-.082.653-.356.761-.718a1.06 1.06 0 0 0-.238-1.028a1.02 1.02 0 0 0-.996-.294c-.547.14-.881.7-.752 1.257c.13.558.675.907 1.225.783m0 16.876c.359-.087.644-.36.75-.72a1.06 1.06 0 0 0-.237-1.019a1.02 1.02 0 0 0-.985-.301a1.04 1.04 0 0 0-.762.717c-.108.361-.017.754.239 1.028c.245.263.606.377.953.305zM17.19 3.5a.63.63 0 0 0 .628-.64a.63.63 0 0 0-.628-.64a.63.63 0 0 0-.628.64c0 .355.28.64.628.64m-10.38 0a.63.63 0 0 0 .628-.64c0-.355-.28-.64-.628-.64a.63.63 0 0 0-.628.64c0 .355.279.64.628.64m-5.182 7.852a.63.63 0 0 0-.628.64c0 .354.28.639.628.639a.63.63 0 0 0 .627-.606l.001-.034a.62.62 0 0 0-.628-.64zm5.182 9.13a.63.63 0 0 0-.628.64c0 .355.279.64.628.64a.63.63 0 0 0 .628-.64c0-.355-.28-.64-.628-.64m10.38.018a.63.63 0 0 0-.628.64c0 .355.28.64.628.64a.63.63 0 0 0 .628-.64a.63.63 0 0 0-.628-.64m5.182-9.148a.63.63 0 0 0-.628.64c0 .354.279.639.628.639a.63.63 0 0 0 .628-.64c0-.355-.28-.64-.628-.64zm-.384-4.992a.24.24 0 0 0 .244-.249a.24.24 0 0 0-.244-.249a.24.24 0 0 0-.244.249c0 .142.122.249.244.249M11.991.497a.24.24 0 0 0 .245-.248A.24.24 0 0 0 11.99 0a.24.24 0 0 0-.244.249c0 .133.108.236.223.247zM2.011 6.36a.24.24 0 0 0 .245-.249a.24.24 0 0 0-.244-.249a.24.24 0 0 0-.244.249a.24.24 0 0 0 .244.249zm0 11.263a.24.24 0 0 0-.243.248a.24.24 0 0 0 .244.249a.24.24 0 0 0 .244-.249a.25.25 0 0 0-.244-.248zm19.995-.018a.24.24 0 0 0-.245.248a.24.24 0 0 0 .245.25a.24.24 0 0 0 .244-.25a.25.25 0 0 0-.244-.248",
-          svgPathFillRule: "evenodd",
-          fallbackModels: ["glm-4-flash", "glm-4-air", "glm-4-plus"]
-        },
-        {
-          id: "deepl",
-          label: "DeepL",
-          endpoint: "https://api-free.deepl.com/v2",
-          color: "#0d3a8a",
-          mark: "DL",
-          logoSvg: '<svg viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg"><path d="M24 4 41.3 14v20L24 44 6.7 34V14Z" fill="#0d3a8a"/><g fill="#ffffff"><circle cx="14.5" cy="18.6" r="3"/><circle cx="16" cy="29.4" r="3"/><circle cx="30" cy="24.5" r="3.4"/></g><path d="M17.4 19.6 27.3 23.9M18.9 28.4 28 25.1" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" fill="none"/></svg>',
-          fallbackModels: [],
-          kind: "mt"
+          id: GO_ID,
+          label: "OpenCode Go",
+          endpoint: GO_BASE,
+          color: "#252525",
+          mark: "Go",
+          fallbackModels: [GO_MODEL]
         },
         {
           id: "google",
@@ -197,28 +153,6 @@
           mark: "\u8C37",
           // 谷歌官方四色 G 标识（Wikimedia Commons 官方矢量：蓝 #4285F4 / 绿 #34A853 / 黄 #FBBC05 / 红 #EA4335）
           logoSvg: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4"/><path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853"/><path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" fill="#FBBC05"/><path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" fill="#EA4335"/></svg>',
-          fallbackModels: [],
-          kind: "mt"
-        },
-        {
-          id: "microsoft",
-          label: "\u5FAE\u8F6F\u7FFB\u8BD1",
-          endpoint: "https://edge.microsoft.com/translate/translatetext",
-          color: "#0078d4",
-          mark: "\u5FAE",
-          // 微软官方四色方块标识（官方几何与品牌色，见 simple-icons microsoft）
-          logoSvg: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><rect x="0" y="0" width="11.408" height="11.408" fill="#F25022"/><rect x="12.594" y="0" width="11.406" height="11.408" fill="#7FBA00"/><rect x="0" y="12.594" width="11.408" height="11.406" fill="#00A4EF"/><rect x="12.594" y="12.594" width="11.406" height="11.406" fill="#FFB900"/></svg>',
-          fallbackModels: [],
-          kind: "mt"
-        },
-        {
-          id: "tencent",
-          label: "\u817E\u8BAF\u7FFB\u8BD1",
-          endpoint: "https://tmt.tencentcloudapi.com",
-          color: "#0052d9",
-          mark: "\u817E",
-          // 腾讯 QQ 官方图标（simple-icons 单色路径，以服务商品牌色渲染）
-          svgPath: "M21.395 15.035a40 40 0 0 0-.803-2.264l-1.079-2.695c.001-.032.014-.562.014-.836C19.526 4.632 17.351 0 12 0S4.474 4.632 4.474 9.241c0 .274.013.804.014.836l-1.08 2.695a39 39 0 0 0-.802 2.264c-1.021 3.283-.69 4.643-.438 4.673.54.065 2.103-2.472 2.103-2.472 0 1.469.756 3.387 2.394 4.771-.612.188-1.363.479-1.845.835-.434.32-.379.646-.301.778.343.578 5.883.369 7.482.189 1.6.18 7.14.389 7.483-.189.078-.132.132-.458-.301-.778-.483-.356-1.233-.646-1.846-.836 1.637-1.384 2.393-3.302 2.393-4.771 0 0 1.563 2.537 2.103 2.472.251-.03.581-1.39-.438-4.673",
           fallbackModels: [],
           kind: "mt"
         }
@@ -244,10 +178,10 @@
         return getProviderMeta(id).label;
       };
       sanitizeProviderId = (value, providers) => {
-        if (typeof value !== "string") return "openai";
+        if (typeof value !== "string") return GO_ID;
         if (isBuiltInProvider(value)) return value;
         if (providers && Object.prototype.hasOwnProperty.call(providers, value)) return value;
-        return "openai";
+        return GO_ID;
       };
       CUSTOM_PROVIDER_NAME_SAFE_CHARS = /[^\p{L}\p{N}\s._\-/()[\]&+#@%]/gu;
       sanitizeCustomProviderName = (value) => {
@@ -266,46 +200,30 @@
         if (typeof record.model === "string" && record.model.trim()) settings.model = record.model.trim();
         const name = sanitizeCustomProviderName(record.name);
         if (name) settings.name = name;
-        if (typeof record.apiSecret === "string" && record.apiSecret.trim()) settings.apiSecret = record.apiSecret.trim();
-        if (typeof record.region === "string") {
-          const region = record.region.trim();
-          if (/^[a-z][a-z0-9-]{1,31}$/i.test(region)) settings.region = region;
-        }
         return settings;
       };
       sanitizeProviders = (value) => {
         if (!value || typeof value !== "object" || Array.isArray(value)) return {};
         const result = {};
         for (const [id, raw] of Object.entries(value)) {
+          if (retiredProviders.has(id)) continue;
           const settings = sanitizeProviderSettings(raw);
           if (settings) result[id] = settings;
         }
         return result;
       };
-      TENCENT_DEFAULT_REGION = "ap-guangzhou";
       resolveProviderSettings = (config, id) => {
         const meta = getProviderMeta(id);
         const stored = config.providers?.[id];
         return {
           apiKey: stored?.apiKey ?? "",
-          apiSecret: stored?.apiSecret ?? "",
-          endpoint: stored?.endpoint ?? (isBuiltInProvider(id) ? meta.endpoint : ""),
-          model: stored?.model ?? "",
-          region: stored?.region ?? (id === "tencent" ? TENCENT_DEFAULT_REGION : "")
+          endpoint: isBuiltInProvider(id) ? meta.endpoint : stored?.endpoint ?? "",
+          model: stored?.model || meta.fallbackModels[0] || ""
         };
       };
       isMtProviderId = (id) => getProviderMeta(id).kind === "mt";
-      NO_KEY_MT_PROVIDER_IDS = ["microsoft", "google"];
-      isNoKeyMtProviderId = (id) => NO_KEY_MT_PROVIDER_IDS.includes(id);
-      isDeeplProviderId = (id) => id === "deepl";
       isProviderConfigured = (settings, id) => {
-        if (id && isMtProviderId(id)) {
-          if (isNoKeyMtProviderId(id)) return true;
-          if (id === "tencent") {
-            return Boolean(settings.apiKey.trim() && settings.apiSecret?.trim() && settings.endpoint.trim());
-          }
-          return Boolean(settings.apiKey.trim() && settings.endpoint.trim());
-        }
+        if (isMtProviderId(id)) return true;
         return Boolean(settings.apiKey.trim() && settings.endpoint.trim() && settings.model.trim());
       };
       parseModelsPayload = (payload) => {
@@ -356,9 +274,9 @@
       FLOAT_OPACITY_MAX = 1;
       FLOAT_OPACITY_DEFAULT = 0.9;
       DEFAULT_CONFIG = {
-        endpoint: "https://api.openai.com/v1",
+        endpoint: GO_BASE,
         apiKey: "",
-        model: "gpt-4o-mini",
+        model: GO_MODEL,
         targetLanguage: "\u7B80\u4F53\u4E2D\u6587",
         disableReasoning: true,
         translationStyle: "ink-line",
@@ -372,7 +290,7 @@
         promptStyle: "general",
         useCustomPrompt: false,
         customPrompt: "",
-        providerId: "openai",
+        providerId: GO_ID,
         providers: {},
         shortcuts: { translate: "", restore: "" }
       };
@@ -415,7 +333,7 @@
         };
         const providers = sanitizeProviders(merged.providers);
         let providerId = sanitizeProviderId(merged.providerId, providers);
-        if (Object.keys(providers).length === 0 && merged.apiKey.trim()) {
+        if (!result[STORAGE_KEY]?.providerId && !Object.keys(merged.providers ?? {}).length && result[STORAGE_KEY]?.endpoint && merged.apiKey.trim()) {
           providers[CUSTOM_PROVIDER_ID] = {
             apiKey: merged.apiKey,
             endpoint: merged.endpoint,
@@ -449,6 +367,12 @@
           }
         };
         const stored = { ...DEFAULT_CONFIG, ...sanitized };
+        // Preserve inactive credentials on ordinary saves, but allow an explicit reset.
+        if (config !== DEFAULT_CONFIG) {
+          const previous = (await chrome.storage.local.get(STORAGE_KEY))[STORAGE_KEY];
+          const inactive = Object.entries(previous?.providers ?? {}).filter(([id]) => retiredProviders.has(id));
+          stored.providers = { ...Object.fromEntries(inactive), ...stored.providers };
+        }
         delete stored.apiKey;
         delete stored.endpoint;
         delete stored.model;
@@ -1449,12 +1373,8 @@
         const statusBox = el("div", { class: "status" });
         const selectedId = state.selectedProviderId;
         const meta = getProviderMeta(selectedId);
-        const isDeepl = isDeeplProviderId(selectedId);
         const isMt = isMtProviderId(selectedId);
-        const isTencent = selectedId === "tencent";
-        const isMicrosoft = selectedId === "microsoft";
         const isGoogle = selectedId === "google";
-        const isNoKeyMt = isNoKeyMtProviderId(selectedId);
         const runtime = resolveProviderSettings(config, selectedId);
         const rail = el("div", { class: "rail" });
         const renderChip = (id) => {
@@ -1468,7 +1388,6 @@
           chip.addEventListener("click", () => {
             state.selectedProviderId = id;
             state.savedApiKey = state.config.providers[id]?.apiKey ?? "";
-            state.savedApiSecret = state.config.providers[id]?.apiSecret ?? "";
             rerender();
           });
           rail.append(chip);
@@ -1489,53 +1408,22 @@
         rail.append(addChip);
         const endpointInput = el("input", { type: "text", value: runtime.endpoint ?? "", placeholder: "https://api.example.com/v1" });
         const keyInput = el("input", { type: "password", placeholder: runtime.apiKey.trim() ? "\u5DF2\u4FDD\u5B58\uFF08\u7559\u7A7A\u4FDD\u6301\u4E0D\u53D8\uFF0C\u8F93\u5165\u65B0\u503C\u4EE5\u66FF\u6362\uFF09" : "sk-\u2026" });
-        const modelInput = el("input", { type: "text", value: runtime.model ?? "", placeholder: "gpt-4o-mini" });
-        const secretKeyInput = el("input", { type: "password", placeholder: runtime.apiSecret.trim() ? "\u5DF2\u4FDD\u5B58\uFF08\u7559\u7A7A\u4FDD\u6301\u4E0D\u53D8\uFF0C\u8F93\u5165\u65B0\u503C\u4EE5\u66FF\u6362\uFF09" : "SecretKey" });
-        const regionInput = el("input", { type: "text", value: runtime.region || "ap-guangzhou", placeholder: "ap-guangzhou" });
+        const modelInput = el("input", { type: "text", value: runtime.model ?? "", placeholder: "模型 ID" });
         const effectiveApiKey = () => keyInput.value.trim() || state.savedApiKey;
-        const effectiveApiSecret = () => secretKeyInput.value.trim() || state.savedApiSecret;
-        const configuredNow = () => isProviderConfigured({ apiKey: effectiveApiKey(), apiSecret: effectiveApiSecret(), endpoint: endpointInput.value, model: modelInput.value }, selectedId);
+        const configuredNow = () => isProviderConfigured({ apiKey: effectiveApiKey(), endpoint: endpointInput.value, model: modelInput.value }, selectedId);
         const configuredBadge = el("span", {});
         const refreshBadge = () => {
           const ok = configuredNow();
           configuredBadge.textContent = ok ? isMt ? "\u5DF2\u914D\u7F6E" : `\u5DF2\u914D\u7F6E\uFF1A${modelInput.value.trim()}` : "\u672A\u914D\u7F6E";
           configuredBadge.className = ok ? "badge-active" : "hint";
         };
-        [endpointInput, keyInput, modelInput, secretKeyInput, regionInput].forEach((input) => input.addEventListener("input", refreshBadge));
+        [endpointInput, keyInput, modelInput].forEach((input) => input.addEventListener("input", refreshBadge));
         const nameFieldWrap = el("div");
         let nameInput = null;
         if (isCustomProviderId(selectedId)) {
           nameInput = el("input", { type: "text", maxlength: "24", value: config.providers[selectedId]?.name ?? "", placeholder: "\u81EA\u5B9A\u4E49\u670D\u52A1\u5546\u540D\u79F0" });
           nameFieldWrap.append(el("label", { class: "field" }, el("span", { class: "lab", text: "\u670D\u52A1\u5546\u540D\u79F0" }), nameInput));
         }
-        const deeplPlanWrap = el("div");
-        if (isDeepl) {
-          const planSelect = el("select");
-          for (const [value, label] of [
-            ["https://api-free.deepl.com/v2", "DeepL \u514D\u8D39\u7248\uFF08api-free.deepl.com\uFF09"],
-            ["https://api.deepl.com/v2", "DeepL \u4E13\u4E1A\u7248\uFF08api.deepl.com\uFF09"]
-          ]) {
-            planSelect.append(new Option(label, value));
-          }
-          planSelect.value = endpointInput.value.includes("api.deepl.com") && !endpointInput.value.includes("api-free") ? "https://api.deepl.com/v2" : "https://api-free.deepl.com/v2";
-          planSelect.addEventListener("change", () => {
-            endpointInput.value = planSelect.value;
-            refreshBadge();
-          });
-          deeplPlanWrap.append(el("label", { class: "field" }, el("span", { class: "lab", text: "\u63A5\u53E3\u5957\u9910" }), planSelect));
-        }
-        const tencentWrap = el("div");
-        if (isTencent) {
-          tencentWrap.append(
-            el("label", { class: "field" }, el("span", { class: "lab", text: "SecretKey\uFF08API \u5BC6\u94A5\uFF09" }), secretKeyInput),
-            el("label", { class: "field" }, el("span", { class: "lab", text: "\u5730\u57DF\uFF08Region\uFF09" }), regionInput),
-            el("p", { class: "hint", text: "\u817E\u8BAF\u7FFB\u8BD1\u7528 SecretId + SecretKey \u53CC\u5BC6\u94A5\uFF1ASecretId \u586B\u5728\u8868\u5355\u4E0A\u65B9\u7684\u300CSecretId\u300D\u5B57\u6BB5\u3002\u5BC6\u94A5\u5728\u817E\u8BAF\u4E91\u63A7\u5236\u53F0\u300CAPI \u5BC6\u94A5\u7BA1\u7406\u300D\u7533\u8BF7\uFF0C\u5E76\u5728\u673A\u5668\u7FFB\u8BD1\u63A7\u5236\u53F0\u5F00\u901A\u670D\u52A1\uFF1B\u57FA\u7840\u7FFB\u8BD1\u6BCF\u6708\u6709\u514D\u8D39\u989D\u5EA6\uFF0C\u8D85\u51FA\u6309\u5B57\u7B26\u8BA1\u8D39\u3002" })
-          );
-        }
-        const microsoftHint = el("p", {
-          class: "hint",
-          text: "\u5FAE\u8F6F\u7FFB\u8BD1\u4F7F\u7528 Edge \u5185\u7F6E\u7684\u7F51\u9875\u7FFB\u8BD1\u7AEF\u70B9\uFF1A\u65E0\u9700\u5BC6\u94A5\u4E0E\u63A5\u53E3\u5730\u5740\uFF0C\u76F4\u63A5\u70B9\u300C\u6D4B\u8BD5\u8FDE\u63A5\u300D\u5373\u53EF\u9A8C\u8BC1\u3002\u8BE5\u7AEF\u70B9\u4E3A\u672A\u516C\u5F00\u7684\u5728\u7EBF\u670D\u52A1\uFF08\u975E Microsoft \u5546\u4E1A SLA\uFF09\uFF0C\u6587\u672C\u4F1A\u53D1\u9001\u5230\u5FAE\u8F6F\u670D\u52A1\u5668\u3002"
-        });
         const googleHint = el("p", {
           class: "hint",
           text: "\u8C37\u6B4C\u7FFB\u8BD1\u4F7F\u7528 Google \u7FFB\u8BD1\u670D\u52A1\u7AEF\u70B9\uFF1A\u65E0\u9700\u5BC6\u94A5\u4E0E\u63A5\u53E3\u5730\u5740\uFF0C\u76F4\u63A5\u70B9\u300C\u6D4B\u8BD5\u8FDE\u63A5\u300D\u5373\u53EF\u9A8C\u8BC1\u3002\u8BE5\u7AEF\u70B9\u4E3A\u672A\u516C\u5F00\u7684\u5728\u7EBF\u670D\u52A1\uFF08\u975E Google \u5546\u4E1A SLA\uFF09\uFF0C\u6587\u672C\u4F1A\u53D1\u9001\u5230 Google \u670D\u52A1\u5668\uFF1BGoogle \u670D\u52A1\u5728\u56FD\u5185\u901A\u5E38\u65E0\u6CD5\u76F4\u8FDE\uFF0C\u6D4B\u8BD5\u5931\u8D25\u591A\u534A\u662F\u7F51\u7EDC\u4E0D\u53EF\u8FBE\u3002"
@@ -1558,7 +1446,7 @@
               delete providers[id];
               await saveConfig({
                 ...base,
-                providerId: base.providerId === id ? "openai" : base.providerId,
+                providerId: base.providerId === id ? GO_ID : base.providerId,
                 providers
               });
               state.config = await getConfig();
@@ -1576,8 +1464,8 @@
             try {
               const endpointValue = endpointInput.value.trim() || meta.endpoint;
               const keyValue = effectiveApiKey();
-              if (!endpointValue || !keyValue && !isNoKeyMt) {
-                throw new Error(isNoKeyMt ? "\u65E0\u9700\u586B\u5199\u4EFB\u4F55\u5B57\u6BB5\uFF0C\u76F4\u63A5\u70B9\u51FB\u5373\u53EF\u6D4B\u8BD5\u3002" : "\u8BF7\u5148\u586B\u5199\u63A5\u53E3\u5730\u5740\u4E0E API Key\u3002");
+              if (!endpointValue || !keyValue && !isMt) {
+                throw new Error(isMt ? "\u65E0\u9700\u586B\u5199\u4EFB\u4F55\u5B57\u6BB5\uFF0C\u76F4\u63A5\u70B9\u51FB\u5373\u53EF\u6D4B\u8BD5\u3002" : "\u8BF7\u5148\u586B\u5199\u63A5\u53E3\u5730\u5740\u4E0E API Key\u3002");
               }
               setStatus(statusBox, "\u6B63\u5728\u6D4B\u8BD5\u8FDE\u63A5\u2026", "busy");
               testButton.disabled = true;
@@ -1585,8 +1473,6 @@
                 type: "test-connection",
                 endpoint: endpointValue,
                 apiKey: keyValue,
-                apiSecret: effectiveApiSecret(),
-                region: regionInput.value.trim(),
                 model: modelInput.value.trim(),
                 kind: getProviderMeta(state.selectedProviderId).kind,
                 providerId: state.selectedProviderId
@@ -1645,22 +1531,14 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
               const keyValue = effectiveApiKey();
               const endpointValue = endpointInput.value.trim() || meta.endpoint;
               const modelValue = modelInput.value.trim();
-              if (!isNoKeyMt && (!keyValue || !endpointValue || !isMt && !modelValue)) {
-                setStatus(statusBox, isMt ? "\u8BF7\u586B\u5199\u63A5\u53E3\u5730\u5740\u4E0E API Key\uFF08\u817E\u8BAF\u7FFB\u8BD1\u53E6\u9700 SecretKey\uFF09\u3002" : "\u8BF7\u586B\u5199\u63A5\u53E3\u5730\u5740\u3001API Key \u4E0E\u6A21\u578B\u540D\u79F0\u540E\u518D\u4FDD\u5B58\u3002", "error");
-                return;
-              }
-              if (isTencent && !effectiveApiSecret()) {
-                setStatus(statusBox, "\u817E\u8BAF\u7FFB\u8BD1\u9700\u8981 SecretKey\uFF1ASecretId \u586B\u5728\u8868\u5355\u4E0A\u65B9\u7684\u300CSecretId\u300D\u5B57\u6BB5\uFF0CSecretKey \u586B\u5728\u4E0B\u65B9\u300CSecretKey\u300D\u5B57\u6BB5\u3002", "error");
+              if (!isMt && (!keyValue || !endpointValue || !modelValue)) {
+                setStatus(statusBox, "请填写接口地址、API Key 与模型名称后再保存。", "error");
                 return;
               }
               saveButton.disabled = true;
               const base = await getConfig();
-              const entry = isNoKeyMt ? { apiKey: "", endpoint: "" } : { apiKey: keyValue, endpoint: endpointValue };
-              if (!isMt && !isNoKeyMt) entry.model = modelValue;
-              if (isTencent) {
-                entry.apiSecret = effectiveApiSecret();
-                entry.region = regionInput.value.trim() || "ap-guangzhou";
-              }
+              const entry = isMt ? { apiKey: "", endpoint: "" } : { apiKey: keyValue, endpoint: endpointValue };
+              if (!isMt) entry.model = modelValue;
               if (nameInput?.value.trim()) entry.name = nameInput.value.trim().slice(0, 24);
               await saveConfig({
                 ...base,
@@ -1671,7 +1549,6 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
               const verified = await getConfig();
               state.config = verified;
               state.savedApiKey = verified.providers[state.selectedProviderId]?.apiKey ?? "";
-              state.savedApiSecret = verified.providers[state.selectedProviderId]?.apiSecret ?? "";
               rerender();
               setStatus(statusBox, `\u5DF2\u4FDD\u5B58\uFF0C\u5F53\u524D\u670D\u52A1\uFF1A${getProviderDisplayName(verified.providers, verified.providerId)}\u3002`, "ok");
             } catch (error) {
@@ -1684,14 +1561,11 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
         });
         refreshBadge();
         container.append(
-          el("p", { class: "hint", text: "\u9009\u62E9\u670D\u52A1\u5546\u5E76\u586B\u5199\u51ED\u636E\uFF1BOpenAI \u517C\u5BB9\u63A5\u53E3\u652F\u6301\u300C\u83B7\u53D6\u6A21\u578B\u300D\u4E0E\u300C\u6D4B\u8BD5\u8FDE\u63A5\u300D\uFF0CDeepL / \u817E\u8BAF\u7FFB\u8BD1 / \u5FAE\u8F6F\u7FFB\u8BD1\u4F7F\u7528\u5B98\u65B9\u6216\u5185\u7F6E\u7FFB\u8BD1\u7AEF\u70B9\uFF08\u65E0\u9700\u63D0\u793A\u8BCD\uFF09\u3002\u516C\u7F51\u5730\u5740\u5FC5\u987B https://\uFF0C\u672C\u673A/\u5185\u7F51\u53EF\u7528 http://" }),
+          el("p", { class: "hint", text: "OpenCode Go 只需填写 API Key，模型已预填。谷歌翻译无需密钥。自定义服务商支持 OpenAI 兼容接口。" }),
           rail,
           nameFieldWrap,
-          isNoKeyMt ? el("div") : el("label", { class: "field" }, el("span", { class: "lab", text: "\u63A5\u53E3\u5730\u5740\uFF08Base URL\uFF09" }), endpointInput),
-          isNoKeyMt ? el("div") : el("label", { class: "field" }, el("span", { class: "lab", text: isTencent ? "SecretId\uFF08API \u5BC6\u94A5 ID\uFF09" : "API Key" }), keyInput),
-          isMicrosoft ? microsoftHint : isGoogle ? googleHint : el("div"),
-          isDeepl ? deeplPlanWrap : el("div"),
-          isTencent ? tencentWrap : el("div"),
+          !isCustomProviderId(selectedId) ? el("div") : el("label", { class: "field" }, el("span", { class: "lab", text: "\u63A5\u53E3\u5730\u5740\uFF08Base URL\uFF09" }), endpointInput),
+          isGoogle ? googleHint : el("label", { class: "field" }, el("span", { class: "lab", text: "API Key" }), keyInput),
           isMt ? el("div") : el(
             "label",
             { class: "field" },
@@ -2073,7 +1947,7 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
           void (async () => {
             if (!window.confirm("\u786E\u5B9A\u6062\u590D\u5168\u90E8\u9ED8\u8BA4\u914D\u7F6E\uFF1F\u5C06\u6E05\u9664\u6240\u6709\u670D\u52A1\u5546\u51ED\u636E\u3001\u6837\u5F0F\u4E0E\u5FEB\u6377\u952E\uFF0C\u65E0\u6CD5\u64A4\u9500\u3002")) return;
             try {
-              await saveConfig({ ...DEFAULT_CONFIG, providers: {} });
+              await saveConfig(DEFAULT_CONFIG);
               await clearTranslationCache();
               setStatus(statusBox, "\u5DF2\u6062\u590D\u9ED8\u8BA4\u914D\u7F6E\u3002", "ok");
               void reloadAndRerender();
@@ -2084,7 +1958,7 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
         });
         const about = el("p", {
           class: "hint",
-          text: "\u58A8\u8BD1 \xB7 \u6CB9\u7334\u811A\u672C\u7248 \u2014 \u57FA\u4E8E\u5927\u6A21\u578B\u7684\u6C89\u6D78\u5F0F\u7F51\u9875\u53CC\u8BED\u7FFB\u8BD1\uFF1A\u6D41\u5F0F\u6E32\u67D3\u3001\u89C6\u53E3\u4F18\u5148\u3001\u4E0A\u4E0B\u6587\u611F\u77E5\uFF1B\u652F\u6301 OpenAI \u517C\u5BB9\u670D\u52A1\u5546\u4E0E DeepL\u3002"
+          text: "墨译 · 油猴脚本版 — 支持谷歌翻译、OpenCode Go 和自定义 OpenAI 兼容接口。"
         });
         container.append(cacheInfo, clearCacheButton, el("hr", { class: "sep" }), resetAllButton, el("hr", { class: "sep" }), about, statusBox);
       };
@@ -2105,7 +1979,7 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
       };
       reloadAndRerender = async () => {
         const config = await getConfig();
-        state = { config, selectedProviderId: config.providerId, savedApiKey: config.providers[config.providerId]?.apiKey ?? "", savedApiSecret: config.providers[config.providerId]?.apiSecret ?? "" };
+        state = { config, selectedProviderId: config.providerId, savedApiKey: config.providers[config.providerId]?.apiKey ?? "" };
         rerender();
       };
       loggerWarn = (error) => {
@@ -3798,6 +3672,23 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
     return appendOllamaVersionRoot(withoutSuffix);
   };
   var normalizeEndpoint = (endpoint) => `${normalizeBaseUrl(endpoint)}/chat/completions`;
+  // Reuse one routing ID across batches and page loads within a 30-minute session.
+  let goSession;
+  const providerHeaders = (url, apiKey) => {
+    const headers = apiKey ? { Authorization: `Bearer ${apiKey}` } : {};
+    const target = new URL(url);
+    if (target.origin + target.pathname !== GO_BASE + "/chat/completions" && target.origin + target.pathname !== GO_BASE + "/models") return headers;
+    const gm = getGm();
+    const now = Date.now();
+    goSession ??= gm?.getValue("moyi:go-session");
+    if (!goSession?.id || now >= goSession.expires) {
+      const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) => n.toString(16).padStart(2, "0")).join("");
+      goSession = { id, expires: now + 30 * 60 * 1000 };
+      gm?.setValue("moyi:go-session", goSession);
+    }
+    headers["x-opencode-session"] = goSession.id;
+    return headers;
+  };
   var extractStreamDeltaContent = (json) => {
     const choices = Array.isArray(json.choices) ? json.choices : [];
     const first = choices[0];
@@ -4007,7 +3898,7 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
         signal: controller.signal,
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${request.apiKey}`
+          ...providerHeaders(url, request.apiKey)
         },
         body: JSON.stringify({
           model: request.model,
@@ -4156,7 +4047,7 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
         signal: controller.signal,
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${request.apiKey}`
+          ...providerHeaders(url, request.apiKey)
         },
         body: JSON.stringify({
           model: request.model,
@@ -4302,7 +4193,7 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
         signal: controller.signal,
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${request.apiKey}`
+          ...providerHeaders(url, request.apiKey)
         },
         body: JSON.stringify({
           model: request.model,
@@ -4392,566 +4283,6 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
       globalThis.clearTimeout(timeout);
       signal?.removeEventListener("abort", abortFromCaller);
     }
-  };
-
-  // chrome-plugin/src/service/deepl.ts
-  init_logger();
-  var REQUEST_TIMEOUT_MS = 3e4;
-  var deeplTargetLang = (targetLanguage) => {
-    switch (targetLanguage) {
-      case "\u7B80\u4F53\u4E2D\u6587":
-        return "ZH";
-      case "\u7E41\u9AD4\u4E2D\u6587":
-        return "ZH-HANT";
-      case "English":
-        return "EN";
-      case "\u65E5\u672C\u8A9E":
-        return "JA";
-      case "\uD55C\uAD6D\uC5B4":
-        return "KO";
-      default:
-        return "ZH";
-    }
-  };
-  var normalizeDeeplEndpoint = (endpoint) => endpoint.trim().replace(/\/+$/, "");
-  var buildRequest = (request) => {
-    const url = `${normalizeDeeplEndpoint(request.endpoint)}/translate`;
-    const body = JSON.stringify({
-      text: request.texts,
-      target_lang: deeplTargetLang(request.targetLanguage)
-    });
-    return { url, body };
-  };
-  var throwDeeplHttpError = (status, detail) => {
-    if (status === 429) {
-      throw new TranslationServiceError(`DeepL \u8BF7\u6C42\u8FC7\u4E8E\u9891\u7E41\uFF08429\uFF09\uFF1A${detail || "\u8BF7\u7A0D\u540E\u91CD\u8BD5\uFF0C\u6216\u68C0\u67E5\u5957\u9910\u989D\u5EA6\u3002"}`, status);
-    }
-    throw new TranslationServiceError(`\u7FFB\u8BD1\u670D\u52A1\u8BF7\u6C42\u5931\u8D25 (${status})${detail ? `\uFF1A${detail}` : ""}`, status);
-  };
-  var translateWithDeepl = async (request, signal) => {
-    if (!request.apiKey.trim()) throw new TranslationServiceError("\u8BF7\u5148\u586B\u5199 API Key\u3002");
-    if (!request.endpoint.trim()) throw new TranslationServiceError("\u8BF7\u5148\u586B\u5199\u63A5\u53E3\u5730\u5740\u3002");
-    validateEndpointUrl(request.endpoint);
-    const texts = request.texts.filter((text) => text.trim().length > 0);
-    if (texts.length === 0) return [];
-    const controller = new AbortController();
-    const timeout = globalThis.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-    const abortFromCaller = () => controller.abort();
-    signal?.addEventListener("abort", abortFromCaller, { once: true });
-    const { url, body } = buildRequest({ ...request, texts });
-    logger.info("provider.deepl.request.start", {
-      url,
-      inputCharacters: texts.join(" ").length,
-      targetLang: deeplTargetLang(request.targetLanguage)
-    });
-    try {
-      const response = await fetch(url, {
-        method: "POST",
-        signal: controller.signal,
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `DeepL-Auth-Key ${request.apiKey}`
-        },
-        body
-      });
-      if (!response.ok) {
-        const detail = (await response.text()).slice(0, 300);
-        logger.error("provider.deepl.http_error", { status: response.status, detail });
-        throwDeeplHttpError(response.status, detail);
-      }
-      const payload = await response.json();
-      const translations = Array.isArray(payload.translations) ? payload.translations.map((item) => typeof item?.text === "string" ? item.text : "") : [];
-      logger.info("provider.deepl.request.success", { outputCharacters: translations.join("").length });
-      return translations;
-    } catch (error) {
-      logger.error("provider.deepl.request.failure", { error });
-      if (error instanceof DOMException && error.name === "AbortError") {
-        throw new TranslationServiceError("DeepL \u8BF7\u6C42\u8D85\u8FC7 30 \u79D2\u4ECD\u672A\u54CD\u5E94\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u6216\u63A5\u53E3\u5730\u5740\u3002");
-      }
-      throw error;
-    } finally {
-      globalThis.clearTimeout(timeout);
-      signal?.removeEventListener("abort", abortFromCaller);
-    }
-  };
-  var testDeeplConnection = async (request, signal) => {
-    const texts = await translateWithDeepl({ ...request, texts: ["hi"] }, signal);
-    logger.info("provider.deepl.connection_test.success", { returnedCharacters: texts[0]?.length ?? 0 });
-    return texts[0] ?? "";
-  };
-  var deeplAdapter = {
-    id: "deepl",
-    maxBatchSize: 20,
-    maxItemBytes: 5e3,
-    async translateBatch(texts, request, signal) {
-      const indices = [];
-      const nonEmpty = [];
-      texts.forEach((text, index) => {
-        if (text.trim().length > 0) {
-          indices.push(index);
-          nonEmpty.push(text);
-        }
-      });
-      if (nonEmpty.length === 0) return texts.map(() => "");
-      const result = await translateWithDeepl(
-        {
-          apiKey: request.apiKey,
-          endpoint: request.endpoint,
-          targetLanguage: request.targetLanguage,
-          texts: nonEmpty
-        },
-        signal
-      );
-      const out = new Array(texts.length).fill("");
-      indices.forEach((index, k) => {
-        out[index] = result[k] ?? "";
-      });
-      return out;
-    },
-    async testConnection(request, signal) {
-      return testDeeplConnection(request, signal);
-    }
-  };
-
-  // chrome-plugin/src/service/tencent.ts
-  var TENCENT_API_VERSION = "2018-03-21";
-  var TENCENT_SERVICE = "tmt";
-  var TENCENT_MAX_ITEM_BYTES = 2e3;
-  var TENCENT_SAFE_ITEM_BYTES = 1800;
-  var TENCENT_MAX_ITEMS_PER_CALL = 200;
-  var TENCENT_RETRY_DELAYS_MS = [1e3, 3e3];
-  var REQUEST_TIMEOUT_MS2 = 3e4;
-  var tencentTargetLang = (targetLanguage) => {
-    switch (targetLanguage) {
-      case "\u7B80\u4F53\u4E2D\u6587":
-        return "zh";
-      case "\u7E41\u9AD4\u4E2D\u6587":
-        return "zh-TW";
-      case "English":
-        return "en";
-      case "\u65E5\u672C\u8A9E":
-        return "ja";
-      case "\uD55C\uAD6D\uC5B4":
-        return "ko";
-      default:
-        return "zh";
-    }
-  };
-  var SHA256_K = new Uint32Array([
-    1116352408,
-    1899447441,
-    3049323471,
-    3921009573,
-    961987163,
-    1508970993,
-    2453635748,
-    2870763221,
-    3624381080,
-    310598401,
-    607225278,
-    1426881987,
-    1925078388,
-    2162078206,
-    2614888103,
-    3248222580,
-    3835390401,
-    4022224774,
-    264347078,
-    604807628,
-    770255983,
-    1249150122,
-    1555081692,
-    1996064986,
-    2554220882,
-    2821834349,
-    2952996808,
-    3210313671,
-    3336571891,
-    3584528711,
-    113926993,
-    338241895,
-    666307205,
-    773529912,
-    1294757372,
-    1396182291,
-    1695183700,
-    1986661051,
-    2177026350,
-    2456956037,
-    2730485921,
-    2820302411,
-    3259730800,
-    3345764771,
-    3516065817,
-    3600352804,
-    4094571909,
-    275423344,
-    430227734,
-    506948616,
-    659060556,
-    883997877,
-    958139571,
-    1322822218,
-    1537002063,
-    1747873779,
-    1955562222,
-    2024104815,
-    2227730452,
-    2361852424,
-    2428436474,
-    2756734187,
-    3204031479,
-    3329325298
-  ]);
-  var rotr32 = (value, shift) => value >>> shift | value << 32 - shift;
-  var utf8 = (value) => new TextEncoder().encode(value);
-  var sha256Bytes = (bytes) => {
-    const h = new Uint32Array([
-      1779033703,
-      3144134277,
-      1013904242,
-      2773480762,
-      1359893119,
-      2600822924,
-      528734635,
-      1541459225
-    ]);
-    const bitLength = bytes.length * 8;
-    const total = Math.ceil((bytes.length + 9) / 64) * 64;
-    const data = new Uint8Array(total);
-    data.set(bytes);
-    data[bytes.length] = 128;
-    const view = new DataView(data.buffer);
-    view.setUint32(total - 8, Math.floor(bitLength / 4294967296) >>> 0);
-    view.setUint32(total - 4, bitLength >>> 0);
-    const w = new Uint32Array(64);
-    for (let offset = 0; offset < total; offset += 64) {
-      for (let t = 0; t < 16; t += 1) w[t] = view.getUint32(offset + t * 4);
-      for (let t = 16; t < 64; t += 1) {
-        const s0 = rotr32(w[t - 15], 7) ^ rotr32(w[t - 15], 18) ^ w[t - 15] >>> 3;
-        const s1 = rotr32(w[t - 2], 17) ^ rotr32(w[t - 2], 19) ^ w[t - 2] >>> 10;
-        w[t] = w[t - 16] + s0 + w[t - 7] + s1 >>> 0;
-      }
-      let [a, b, c, d, e, f, g, hh] = h;
-      for (let t = 0; t < 64; t += 1) {
-        const bigS1 = rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25);
-        const ch = e & f ^ ~e & g;
-        const temp1 = hh + bigS1 + ch + SHA256_K[t] + w[t] >>> 0;
-        const bigS0 = rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22);
-        const maj = a & b ^ a & c ^ b & c;
-        const temp2 = bigS0 + maj >>> 0;
-        hh = g;
-        g = f;
-        f = e;
-        e = d + temp1 >>> 0;
-        d = c;
-        c = b;
-        b = a;
-        a = temp1 + temp2 >>> 0;
-      }
-      h[0] = h[0] + a >>> 0;
-      h[1] = h[1] + b >>> 0;
-      h[2] = h[2] + c >>> 0;
-      h[3] = h[3] + d >>> 0;
-      h[4] = h[4] + e >>> 0;
-      h[5] = h[5] + f >>> 0;
-      h[6] = h[6] + g >>> 0;
-      h[7] = h[7] + hh >>> 0;
-    }
-    const out = new Uint8Array(32);
-    const outView = new DataView(out.buffer);
-    for (let i = 0; i < 8; i += 1) outView.setUint32(i * 4, h[i]);
-    return out;
-  };
-  var hmacSha256 = (key, data) => {
-    const normalized = key.length > 64 ? sha256Bytes(key) : key;
-    const ipad = new Uint8Array(64).fill(54);
-    const opad = new Uint8Array(64).fill(92);
-    for (let i = 0; i < normalized.length; i += 1) {
-      ipad[i] ^= normalized[i];
-      opad[i] ^= normalized[i];
-    }
-    const inner = new Uint8Array(ipad.length + data.length);
-    inner.set(ipad);
-    inner.set(data, ipad.length);
-    const innerHash = sha256Bytes(inner);
-    const outer = new Uint8Array(opad.length + innerHash.length);
-    outer.set(opad);
-    outer.set(innerHash, opad.length);
-    return sha256Bytes(outer);
-  };
-  var bytesToHex = (bytes) => Array.from(bytes).map((byte) => byte.toString(16).padStart(2, "0")).join("");
-  var buildTc3Signing = (input) => {
-    const timestamp = input.timestamp ?? Math.floor(Date.now() / 1e3);
-    const date = new Date(timestamp * 1e3).toISOString().slice(0, 10);
-    const canonicalHeaders = `content-type:application/json; charset=utf-8
-host:${input.host}
-`;
-    const signedHeaders = "content-type;host";
-    const hashedPayload = bytesToHex(sha256Bytes(utf8(input.payload)));
-    const canonicalRequest = ["POST", "/", "", canonicalHeaders, signedHeaders, hashedPayload].join("\n");
-    const credentialScope = `${date}/${TENCENT_SERVICE}/tc3_request`;
-    const stringToSign = [
-      "TC3-HMAC-SHA256",
-      String(timestamp),
-      credentialScope,
-      bytesToHex(sha256Bytes(utf8(canonicalRequest)))
-    ].join("\n");
-    const secretDate = hmacSha256(utf8(`TC3${input.secretKey}`), utf8(date));
-    const secretService = hmacSha256(secretDate, utf8(TENCENT_SERVICE));
-    const secretSigning = hmacSha256(secretService, utf8("tc3_request"));
-    const signature = bytesToHex(hmacSha256(secretSigning, utf8(stringToSign)));
-    const authorization = `TC3-HMAC-SHA256 Credential=${input.secretId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
-    return { authorization, timestamp, date };
-  };
-  var mapTencentError = (code, message) => {
-    const detail = message || code;
-    if (/^(AuthFailure|Signature)/i.test(code)) {
-      return new TranslationServiceError(
-        `\u817E\u8BAF\u7FFB\u8BD1\u9274\u6743\u5931\u8D25\uFF08${code}\uFF09\uFF1ASecretId / SecretKey \u53EF\u80FD\u6709\u8BEF\u6216\u5DF2\u8FC7\u671F\uFF0C\u8BF7\u5230\u8BBE\u7F6E\u4E2D\u68C0\u67E5\u3002\u539F\u59CB\u4FE1\u606F\uFF1A${detail}`
-      );
-    }
-    if (/LimitExceeded|RequestLimit/i.test(code)) {
-      return new TranslationServiceError(
-        `\u817E\u8BAF\u7FFB\u8BD1\u8BF7\u6C42\u8FC7\u4E8E\u9891\u7E41\uFF08${code}\uFF09\uFF1A\u5DF2\u81EA\u52A8\u91CD\u8BD5\u4ECD\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u518D\u8BD5\u3002\u539F\u59CB\u4FE1\u606F\uFF1A${detail}`
-      );
-    }
-    if (/^(FailedOperation|InvalidParameter|ResourceNotFound|UnauthorizedOperation|UnsupportedOperation)/i.test(code)) {
-      return new TranslationServiceError(`\u817E\u8BAF\u7FFB\u8BD1\u8BF7\u6C42\u88AB\u62D2\u7EDD\uFF08${code}\uFF09\uFF1A${detail}`);
-    }
-    return new TranslationServiceError(`\u817E\u8BAF\u7FFB\u8BD1\u670D\u52A1\u9519\u8BEF\uFF08${code}\uFF09\uFF1A${detail}`);
-  };
-  var parseTencentResponse = (text) => {
-    let payload;
-    try {
-      payload = JSON.parse(text);
-    } catch {
-      throw new TranslationServiceError(`\u817E\u8BAF\u7FFB\u8BD1\u8FD4\u56DE\u4E86\u65E0\u6CD5\u89E3\u6790\u7684\u5185\u5BB9\uFF08\u524D 120 \u5B57\u7B26\uFF1A${text.slice(0, 120)}\uFF09\u3002`);
-    }
-    if (!payload || typeof payload !== "object") {
-      throw new TranslationServiceError("\u817E\u8BAF\u7FFB\u8BD1\u54CD\u5E94\u4E0D\u662F\u6709\u6548\u7684 JSON \u5BF9\u8C61\u3002");
-    }
-    const response = payload.Response;
-    if (!response || typeof response !== "object") {
-      throw new TranslationServiceError("\u817E\u8BAF\u7FFB\u8BD1\u54CD\u5E94\u7F3A\u5C11 Response \u5B57\u6BB5\u3002");
-    }
-    const resp = response;
-    if (resp.Error && typeof resp.Error === "object") {
-      return { error: { code: String(resp.Error.Code ?? "Unknown"), message: String(resp.Error.Message ?? "") } };
-    }
-    if (Array.isArray(resp.TargetTextList)) {
-      return { targetTexts: resp.TargetTextList.map((item) => typeof item === "string" ? item : "") };
-    }
-    if (typeof resp.TargetText === "string") return { targetTexts: [resp.TargetText] };
-    throw new TranslationServiceError("\u817E\u8BAF\u7FFB\u8BD1\u54CD\u5E94\u7F3A\u5C11\u8BD1\u6587\u5B57\u6BB5\uFF08TargetTextList / TargetText\uFF09\u3002");
-  };
-  var sleep = (ms, signal) => new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(new TranslationServiceError("\u817E\u8BAF\u7FFB\u8BD1\u8BF7\u6C42\u5DF2\u53D6\u6D88\u3002"));
-    };
-    if (signal?.aborted) {
-      onAbort();
-      return;
-    }
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
-  var requestTencentOnce = async (request, action, payload, signal) => {
-    const host2 = new URL(request.endpoint).host;
-    const { authorization, timestamp } = buildTc3Signing({
-      secretId: request.apiKey,
-      secretKey: request.apiSecret ?? "",
-      host: host2,
-      region: request.region ?? "",
-      action,
-      payload
-    });
-    const controller = new AbortController();
-    const timeout = globalThis.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS2);
-    const abortFromCaller = () => controller.abort();
-    signal?.addEventListener("abort", abortFromCaller, { once: true });
-    try {
-      const response = await fetch(request.endpoint, {
-        method: "POST",
-        signal: controller.signal,
-        headers: {
-          "Content-Type": "application/json; charset=utf-8",
-          Host: host2,
-          Authorization: authorization,
-          "X-TC-Action": action,
-          "X-TC-Version": TENCENT_API_VERSION,
-          "X-TC-Timestamp": String(timestamp),
-          "X-TC-Region": request.region ?? ""
-        },
-        body: payload
-      });
-      return parseTencentResponse(await response.text());
-    } catch (error) {
-      if (error instanceof TranslationServiceError) throw error;
-      if (error instanceof DOMException && error.name === "AbortError") {
-        throw new TranslationServiceError("\u817E\u8BAF\u7FFB\u8BD1\u8BF7\u6C42\u8D85\u8FC7 30 \u79D2\u4ECD\u672A\u54CD\u5E94\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u6216\u63A5\u53E3\u5730\u5740\u3002");
-      }
-      throw new TranslationServiceError(`\u817E\u8BAF\u7FFB\u8BD1\u7F51\u7EDC\u8BF7\u6C42\u5931\u8D25\uFF1A${error instanceof Error ? error.message : String(error)}`);
-    } finally {
-      globalThis.clearTimeout(timeout);
-      signal?.removeEventListener("abort", abortFromCaller);
-    }
-  };
-  var requestWithTencentRetry = async (request, action, payload, signal) => {
-    for (let attempt = 0; attempt <= TENCENT_RETRY_DELAYS_MS.length; attempt += 1) {
-      const parsed = await requestTencentOnce(request, action, payload, signal);
-      if (parsed.error) {
-        const rateLimited = /LimitExceeded|RequestLimit/i.test(parsed.error.code);
-        if (rateLimited && attempt < TENCENT_RETRY_DELAYS_MS.length) {
-          await sleep(TENCENT_RETRY_DELAYS_MS[attempt], signal);
-          continue;
-        }
-        throw mapTencentError(parsed.error.code, parsed.error.message);
-      }
-      return { targetTexts: parsed.targetTexts ?? [] };
-    }
-    throw new TranslationServiceError("\u817E\u8BAF\u7FFB\u8BD1\u8BF7\u6C42\u8FC7\u4E8E\u9891\u7E41\uFF0C\u91CD\u8BD5\u540E\u4ECD\u5931\u8D25\u3002");
-  };
-  var normalizeEndpoint2 = (endpoint) => endpoint.trim().replace(/\/+$/, "");
-  var guardTencentRequest = (request) => {
-    if (!request.apiKey.trim()) throw new TranslationServiceError("\u8BF7\u5148\u586B\u5199 SecretId\uFF08\u586B\u5199\u5728\u300CAPI Key\u300D\u5B57\u6BB5\uFF09\u3002");
-    if (!request.apiSecret?.trim()) throw new TranslationServiceError("\u8BF7\u5148\u586B\u5199 SecretKey\u3002");
-    if (!request.endpoint.trim()) throw new TranslationServiceError("\u8BF7\u5148\u586B\u5199\u63A5\u53E3\u5730\u5740\u3002");
-    validateEndpointUrl(request.endpoint);
-    return normalizeEndpoint2(request.endpoint);
-  };
-  var translateWithTencent = async (texts, request, signal) => {
-    const endpoint = guardTencentRequest(request);
-    const effective = {
-      ...request,
-      endpoint,
-      region: request.region?.trim() || "ap-guangzhou"
-    };
-    const { chunks, itemOfChunk } = splitOverlongParagraphs(texts, TENCENT_SAFE_ITEM_BYTES);
-    const chunkResults = [];
-    for (let offset = 0; offset < chunks.length; offset += TENCENT_MAX_ITEMS_PER_CALL) {
-      const slice = chunks.slice(offset, offset + TENCENT_MAX_ITEMS_PER_CALL);
-      const payload = JSON.stringify({
-        SourceTextList: slice,
-        Source: "auto",
-        Target: tencentTargetLang(effective.targetLanguage),
-        ProjectId: 0
-      });
-      const parsed = await requestWithTencentRetry(effective, "TextTranslateBatch", payload, signal);
-      const texts_ = parsed.targetTexts;
-      chunkResults.push(...texts_);
-      for (let k = texts_.length; k < slice.length; k += 1) chunkResults.push("");
-    }
-    return rejoinChunkTranslations(chunkResults, itemOfChunk, texts.length);
-  };
-  var testTencentConnection = async (request, signal) => {
-    const endpoint = guardTencentRequest(request);
-    const effective = { ...request, endpoint, region: request.region?.trim() || "ap-guangzhou" };
-    const payload = JSON.stringify({ SourceText: "hi", Source: "auto", Target: "zh", ProjectId: 0 });
-    const parsed = await requestWithTencentRetry(effective, "TextTranslate", payload, signal);
-    return parsed.targetTexts[0] ?? "";
-  };
-  var tencentAdapter = {
-    id: "tencent",
-    maxBatchSize: TENCENT_MAX_ITEMS_PER_CALL,
-    maxItemBytes: TENCENT_MAX_ITEM_BYTES,
-    translateBatch: translateWithTencent,
-    testConnection: testTencentConnection
-  };
-
-  // chrome-plugin/src/service/microsoft.ts
-  var MICROSOFT_MAX_ITEM_BYTES = 5e3;
-  var REQUEST_TIMEOUT_MS3 = 3e4;
-  var microsoftTargetLang = (targetLanguage) => {
-    switch (targetLanguage) {
-      case "\u7B80\u4F53\u4E2D\u6587":
-        return "zh";
-      case "\u7E41\u9AD4\u4E2D\u6587":
-        return "zh-TW";
-      case "English":
-        return "en";
-      case "\u65E5\u672C\u8A9E":
-        return "ja";
-      case "\uD55C\uAD6D\uC5B4":
-        return "ko";
-      default:
-        return "zh";
-    }
-  };
-  var escapeForAligner = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;");
-  var unescapeFromAligner = (text) => text.replace(/&lt;/g, "<").replace(/&amp;/g, "&");
-  var normalizeEndpoint3 = (endpoint) => endpoint.trim().replace(/\/+$/, "");
-  var guardMicrosoftRequest = (request) => {
-    if (!request.endpoint.trim()) throw new TranslationServiceError("\u8BF7\u5148\u586B\u5199\u63A5\u53E3\u5730\u5740\u3002");
-    validateEndpointUrl(request.endpoint);
-    return normalizeEndpoint3(request.endpoint);
-  };
-  var requestMicrosoftOnce = async (endpoint, toLang, texts, signal) => {
-    const url = `${endpoint}?from=&to=${encodeURIComponent(toLang)}&isEnterpriseClient=false`;
-    const controller = new AbortController();
-    const timeout = globalThis.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS3);
-    const abortFromCaller = () => controller.abort();
-    signal?.addEventListener("abort", abortFromCaller, { once: true });
-    try {
-      const response = await fetch(url, {
-        method: "POST",
-        signal: controller.signal,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(texts)
-      });
-      if (!response.ok) {
-        const detail = (await response.text()).slice(0, 300);
-        throw new TranslationServiceError(`\u5FAE\u8F6F\u7FFB\u8BD1\u670D\u52A1\u8BF7\u6C42\u5931\u8D25 (${response.status})${detail ? `\uFF1A${detail}` : ""}`, response.status);
-      }
-      const payload = await response.json();
-      if (!Array.isArray(payload)) {
-        throw new TranslationServiceError("\u5FAE\u8F6F\u7FFB\u8BD1\u8FD4\u56DE\u4E86\u65E0\u6CD5\u8BC6\u522B\u7684\u54CD\u5E94\uFF08\u5E94\u4E3A\u6570\u7EC4\uFF09\u3002");
-      }
-      const result = new Array(texts.length).fill("");
-      for (let i = 0; i < texts.length; i += 1) {
-        const item = payload[i];
-        const raw = item?.translations?.[0]?.text;
-        if (typeof raw === "string") result[i] = unescapeFromAligner(raw);
-      }
-      return result;
-    } catch (error) {
-      if (error instanceof TranslationServiceError) throw error;
-      if (error instanceof DOMException && error.name === "AbortError") {
-        throw new TranslationServiceError("\u5FAE\u8F6F\u7FFB\u8BD1\u8BF7\u6C42\u8D85\u8FC7 30 \u79D2\u4ECD\u672A\u54CD\u5E94\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u3002");
-      }
-      throw new TranslationServiceError(`\u5FAE\u8F6F\u7FFB\u8BD1\u7F51\u7EDC\u8BF7\u6C42\u5931\u8D25\uFF1A${error instanceof Error ? error.message : String(error)}`);
-    } finally {
-      globalThis.clearTimeout(timeout);
-      signal?.removeEventListener("abort", abortFromCaller);
-    }
-  };
-  var translateWithMicrosoft = async (texts, request, signal) => {
-    if (texts.length === 0) return [];
-    const endpoint = guardMicrosoftRequest(request);
-    const toLang = microsoftTargetLang(request.targetLanguage);
-    const { chunks, itemOfChunk } = splitOverlongParagraphs(texts, MICROSOFT_MAX_ITEM_BYTES);
-    const chunkResults = await requestMicrosoftOnce(
-      endpoint,
-      toLang,
-      chunks.map((chunk) => escapeForAligner(chunk)),
-      signal
-    );
-    return rejoinChunkTranslations(chunkResults, itemOfChunk, texts.length);
-  };
-  var testMicrosoftConnection = async (request, signal) => {
-    const results = await translateWithMicrosoft(["hi"], { ...request, targetLanguage: "\u7B80\u4F53\u4E2D\u6587" }, signal);
-    return results[0] ?? "";
-  };
-  var microsoftAdapter = {
-    id: "microsoft",
-    maxBatchSize: 100,
-    maxItemBytes: MICROSOFT_MAX_ITEM_BYTES,
-    translateBatch: translateWithMicrosoft,
-    testConnection: testMicrosoftConnection
   };
 
   // chrome-plugin/src/service/google.ts
@@ -5090,9 +4421,6 @@ host:${input.host}
     return out;
   };
   var MT_ADAPTERS = {
-    deepl: deeplAdapter,
-    tencent: tencentAdapter,
-    microsoft: microsoftAdapter,
     google: googleAdapter
   };
   var getMtAdapter = (id) => {
@@ -5111,9 +4439,7 @@ host:${input.host}
     const runtime = resolveProviderSettings(config, config.providerId);
     return {
       apiKey: runtime.apiKey,
-      apiSecret: runtime.apiSecret,
       endpoint: runtime.endpoint,
-      region: runtime.region,
       targetLanguage: config.targetLanguage
     };
   };
@@ -5248,7 +4574,7 @@ host:${input.host}
           url,
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${request.apiKey}`
+            ...providerHeaders(url, request.apiKey)
           },
           data: JSON.stringify({
             model: request.model,
@@ -5381,7 +4707,7 @@ host:${input.host}
             const url = `${normalizeBaseUrl(endpoint)}/models`;
             logger.info("background.fetch_models.start", { url });
             const modelsResponse = await window.fetch(url, {
-              headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {}
+              headers: providerHeaders(url, apiKey)
             });
             if (!modelsResponse.ok) {
               const detail = (await modelsResponse.text()).slice(0, 200);
@@ -5402,16 +4728,13 @@ host:${input.host}
             validateEndpointUrl(endpoint);
             const effective = { ...config, endpoint, apiKey, model };
             logger.info("background.connection_test.start", { model, endpoint, kind: overrides.kind ?? "" });
-            if (overrides.kind === "mt" || overrides.kind === "deepl") {
-              const mtId = overrides.kind === "mt" ? typeof overrides.providerId === "string" && isMtProviderId(overrides.providerId) ? overrides.providerId : "" : "deepl";
+            if (overrides.kind === "mt") {
+              const mtId = isMtProviderId(overrides.providerId) ? overrides.providerId : "";
               if (!mtId) throw new Error("\u672A\u77E5\u7684\u7FFB\u8BD1\u670D\u52A1\u3002");
-              if (!apiKey && !isNoKeyMtProviderId(mtId)) throw new Error("\u8BF7\u586B\u5199 API Key\u3002");
               const adapter = getMtAdapter(mtId);
               const pong2 = await adapter.testConnection({
                 apiKey,
-                apiSecret: overrides.apiSecret?.trim() ?? "",
                 endpoint,
-                region: overrides.region?.trim() ?? void 0,
                 targetLanguage: effective.targetLanguage
               });
               logger.info("background.connection_test.success", { backend: mtId, returnedCharacters: pong2.length });
