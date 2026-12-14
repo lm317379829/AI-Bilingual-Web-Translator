@@ -1,6 +1,6 @@
 // ==UserScript==
-// @name         墨译 - AI 网页双语翻译 (油猴版)
-// @name:en      MoYi - AI Bilingual Web Translator (Userscript)
+// @name         AI 网页双语翻译
+// @name:en      AI Bilingual Web Translator (Userscript)
 // @namespace    moyi-userscript
 // @version      0.1.7
 // @description  网页双语翻译，支持谷歌翻译、OpenCode Go 和自定义 OpenAI 兼容接口。
@@ -139,7 +139,7 @@
       BUILT_IN_PROVIDERS = [
         {
           id: GO_ID,
-          label: "OpenCode Go",
+          label: "OCode Go",
           endpoint: GO_BASE,
           color: "#252525",
           mark: "Go",
