@@ -2,7 +2,7 @@
 // @name         AI 网页双语翻译
 // @name:en      AI Bilingual Web Translator (Userscript)
 // @namespace    moyi-userscript
-// @version      0.1.9
+// @version      0.1.10
 // @description  网页双语翻译，支持谷歌翻译、OpenCode Go 和自定义 OpenAI 兼容接口。
 // @description:en  Bilingual web translation with Google Translate, OpenCode Go and custom OpenAI-compatible APIs.
 // @author       墨译
@@ -22,8 +22,11 @@
 // @updateURL    https://raw.githubusercontent.com/lm317379829/AI-Bilingual-Web-Translator/main/Translate.js
 // ==/UserScript==
 
+/* global GM_getValue, GM_setValue, GM_deleteValue, GM_addValueChangeListener, GM_xmlhttpRequest, GM_registerMenuCommand */
 "use strict";
 (() => {
+  // Keep the storage and messaging adapters private to this userscript.
+  const userscript = {};
   var __defProp = Object.defineProperty;
   var __getOwnPropNames = Object.getOwnPropertyNames;
   var __defNormalProp = (obj, key, value) => key in obj ? __defProp(obj, key, { enumerable: true, configurable: true, writable: true, value }) : obj[key] = value;
@@ -313,7 +316,7 @@
         return value.slice(0, CUSTOM_PROMPT_MAX_LENGTH);
       };
       getConfig = async () => {
-        const result = await chrome.storage.local.get(STORAGE_KEY);
+        const result = await userscript.storage.local.get(STORAGE_KEY);
         const merged = {
           ...DEFAULT_CONFIG,
           ...result[STORAGE_KEY]
@@ -369,14 +372,14 @@
         const stored = { ...DEFAULT_CONFIG, ...sanitized };
         // Preserve inactive credentials on ordinary saves, but allow an explicit reset.
         if (config !== DEFAULT_CONFIG) {
-          const previous = (await chrome.storage.local.get(STORAGE_KEY))[STORAGE_KEY];
+          const previous = (await userscript.storage.local.get(STORAGE_KEY))[STORAGE_KEY];
           const inactive = Object.entries(previous?.providers ?? {}).filter(([id]) => retiredProviders.has(id));
           stored.providers = { ...Object.fromEntries(inactive), ...stored.providers };
         }
         delete stored.apiKey;
         delete stored.endpoint;
         delete stored.model;
-        await chrome.storage.local.set({ [STORAGE_KEY]: stored });
+        await userscript.storage.local.set({ [STORAGE_KEY]: stored });
       };
       CONFIG_STORAGE_KEY = STORAGE_KEY;
       sanitizeTranslationStylePreset = (value) => typeof value === "string" && TRANSLATION_STYLE_PRESETS.includes(value) ? value : DEFAULT_CONFIG.translationStyle;
@@ -441,35 +444,37 @@
         const trimmed = text.trim();
         return `${language}:${hashText(trimmed)}:${trimmed.length}`;
       };
-      readTable = async () => {
-        try {
-          const stored = await chrome.storage.local.get(TRANSLATION_CACHE_KEY);
-          return stored[TRANSLATION_CACHE_KEY] ?? {};
-        } catch {
-          return {};
-        }
+      readTable = () => {
+        const stored = readRaw(TRANSLATION_CACHE_KEY);
+        return stored && typeof stored === "object" && !Array.isArray(stored) ? stored : {};
       };
       writeTable = async (table) => {
         try {
-          await chrome.storage.local.set({ [TRANSLATION_CACHE_KEY]: table });
+          await userscript.storage.local.set({ [TRANSLATION_CACHE_KEY]: table });
         } catch {
         }
       };
-      loadTranslationCache = async () => {
-        const table = await readTable();
+      const pruneCache = (table) => {
         const cutoff = now() - TTL_MS;
         let pruned = false;
         for (const [key, entry] of Object.entries(table)) {
-          if (entry.at < cutoff || typeof entry.t !== "string") {
+          if (!Number.isFinite(entry?.at) || entry.at < cutoff || typeof entry.t !== "string" || !entry.t.trim()) {
             delete table[key];
             pruned = true;
           }
         }
-        if (pruned) await writeTable(table);
+        return pruned;
+      };
+      loadTranslationCache = async () => {
+        const table = readTable();
+        if (pruneCache(table)) await writeTable(table);
         return table;
       };
-      saveTranslationCache = async (table, pairs) => {
+      saveTranslationCache = async (pairs) => {
         if (pairs.length === 0) return;
+        // Merge only new translations into storage, never a tab's old page snapshot.
+        const table = readTable();
+        pruneCache(table);
         const at = now();
         for (const pair of pairs) {
           const translation = pair.translation.trim();
@@ -488,7 +493,8 @@
       };
       clearTranslationCache = async () => {
         try {
-          await chrome.storage.local.remove(TRANSLATION_CACHE_KEY);
+          if (pendingCacheWrites) pendingCacheWrites.length = 0;
+          await userscript.storage.local.remove(TRANSLATION_CACHE_KEY);
         } catch {
         }
       };
@@ -1363,7 +1369,7 @@
         box.className = `status${tone ? ` ${tone}` : ""}`;
       };
       sendBusMessage = async (message) => {
-        const runtime = window.chrome?.runtime;
+        const runtime = userscript.runtime;
         if (!runtime?.sendMessage) throw new Error("\u6D88\u606F\u603B\u7EBF\u672A\u5C31\u7EEA\u3002");
         return runtime.sendMessage(message);
       };
@@ -2338,13 +2344,13 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
     "chrome-plugin/src/utils/translateApi.ts"() {
       "use strict";
       requestTranslation = async (text, signal) => {
-        const response = await chrome.runtime.sendMessage({ type: "translate", text, signal });
+        const response = await userscript.runtime.sendMessage({ type: "translate", text, signal });
         signal?.throwIfAborted();
         if (!response?.ok || !response.translation) throw new Error(response?.error || "\u7FFB\u8BD1\u5931\u8D25\u3002");
         return response.translation;
       };
       requestBatchTranslation = async (paragraphs, maxBatchSize, pageContext2, signal) => {
-        const response = await chrome.runtime.sendMessage({
+        const response = await userscript.runtime.sendMessage({
           type: "translate-batch",
           signal,
           paragraphs,
@@ -2362,7 +2368,7 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
         return parts.length > 0 ? `Page context - Title: ${title}${description ? " | Description: " + description : ""}` : "";
       };
       streamBatchTranslation = (paragraphs, callbacks) => {
-        const port = chrome.runtime.connect({ name: "translate-batch-stream" });
+        const port = userscript.runtime.connect({ name: "translate-batch-stream" });
         let settled = false;
         port.onMessage.addListener((message) => {
           if (settled || !message || typeof message !== "object") return;
@@ -2426,6 +2432,7 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
           this.batchSize = options.batchSize;
           this.concurrency = options.concurrency;
           this.runBatch = options.runBatch;
+          this.onIdle = options.onIdle;
         }
         enqueue(items) {
           this.pending.push(...items);
@@ -2452,6 +2459,7 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
               this.activeWorkers -= 1;
               void this.drain();
               if (this.pending.length === 0 && this.activeWorkers === 0) {
+                this.onIdle?.();
                 const resolvers = this.idleResolvers;
                 this.idleResolvers = [];
                 for (const resolve of resolvers) resolve();
@@ -2500,7 +2508,7 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
         if (!sessionCache || pendingCacheWrites.length === 0) return;
         const writes = pendingCacheWrites;
         pendingCacheWrites = [];
-        void saveTranslationCache(sessionCache, writes);
+        void saveTranslationCache(writes);
       };
       startCacheSession = async (config, generation) => {
         const table = await loadTranslationCache();
@@ -2652,6 +2660,7 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
         updatePageContext();
         const generation = ++pageGeneration;
         cancelInFlight();
+        flushCacheWrites();
         const config = await getConfig();
         if (generation !== pageGeneration) return;
         await startCacheSession(config, generation);
@@ -2690,7 +2699,10 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
         const scheduler = new BatchingScheduler({
           batchSize: effectiveBatchSize,
           concurrency: CONCURRENCY,
-          runBatch: (items) => runBatch(items, generation)
+          runBatch: (items) => runBatch(items, generation),
+          onIdle: () => {
+            if (generation === pageGeneration) flushCacheWrites();
+          }
         });
         activeScheduler = scheduler;
         let scrollEnqueued = 0;
@@ -2709,7 +2721,7 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
           }
         }
         await scheduler.waitForIdle();
-        flushCacheWrites();
+        if (generation !== pageGeneration) return;
         const deferred = Math.max(0, offscreen.length - scrollEnqueued);
         logger.info("content.page_translation.complete", { generation, translated: translatedCount, cached: cachedCount, skipped, deferred });
         return { translated: translatedCount, skipped, deferred, cached: cachedCount };
@@ -2888,7 +2900,7 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
 `;
       readStoredPosition = async () => {
         try {
-          const stored = await chrome.storage.local.get(FLOAT_POSITION_KEY);
+          const stored = await userscript.storage.local.get(FLOAT_POSITION_KEY);
           const value = stored[FLOAT_POSITION_KEY];
           if (!value) return null;
           if (!Number.isFinite(value.x) || !Number.isFinite(value.y)) return null;
@@ -2899,7 +2911,7 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
       };
       persistPosition = async (position) => {
         try {
-          await chrome.storage.local.set({ [FLOAT_POSITION_KEY]: position });
+          await userscript.storage.local.set({ [FLOAT_POSITION_KEY]: position });
         } catch {
         }
       };
@@ -3154,12 +3166,12 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
         }
       };
       hasAnyTranslation = () => document.querySelectorAll("[data-personal-translator-owned]").length > 0;
-      main_default = defineContentScript({
+      main_default = {
         // 收敛注入范围：仅在 http/https 网页注入；file/内部页面不留悬浮按钮与页面级监听
         matches: ["http://*/*", "https://*/*"],
         runAt: "document_idle",
         main() {
-          chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+          userscript.runtime.onMessage.addListener((message, _sender, sendResponse) => {
             const type = message?.type;
             if (type === "translate-page") {
               const maxBatchSize = message?.maxBatchSize ?? 5;
@@ -3181,12 +3193,11 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
             return false;
           });
           void refreshConfig();
-          chrome.storage.onChanged.addListener((changes, areaName) => {
+          userscript.storage.onChanged.addListener((changes, areaName) => {
             if (areaName !== "local" || !changes[CONFIG_STORAGE_KEY]) return;
             void refreshConfig();
           });
           window.addEventListener("keydown", handlePageShortcut, true);
-          const longPressHook = globalThis.__moyiOnFloatLongPress;
           const floatOptions = {
             isTranslated: hasAnyTranslation,
             onToggle: () => {
@@ -3198,7 +3209,7 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
                 });
               }
             },
-            ...longPressHook ? { onLongPress: longPressHook } : {}
+            onLongPress: openPanel
           };
           const unmountFloat = mountFloatingButton(floatOptions);
           let stateTimer;
@@ -3215,7 +3226,7 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
           };
           window.addEventListener("pagehide", dispose, { once: true });
         }
-      });
+      };
     }
   });
 
@@ -3290,10 +3301,7 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
     }
   };
   var installStorageShim = () => {
-    const holder = window;
-    holder.chrome ?? (holder.chrome = {});
-    const chrome2 = holder.chrome;
-    chrome2.storage = {
+    userscript.storage = {
       local: {
         get: async (keys) => {
           const requested = keys === null || keys === void 0 ? [] : Array.isArray(keys) ? keys : [keys];
@@ -3372,10 +3380,7 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
     resolve(void 0);
   });
   var installBusShim = () => {
-    const holder = window;
-    holder.chrome ?? (holder.chrome = {});
-    const chrome2 = holder.chrome;
-    chrome2.runtime = {
+    userscript.runtime = {
       sendMessage: (message) => sendMessage(message),
       onMessage: {
         addListener: (listener) => {
@@ -4627,7 +4632,7 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
     return "";
   };
   var registerLocalBackground = () => {
-    const runtime = window.chrome?.runtime;
+    const runtime = userscript.runtime;
     if (!runtime) return;
     runtime.onConnect?.addListener((port) => {
       if (port.name !== "translate-batch-stream") return;
@@ -4795,11 +4800,8 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
         "[PersonalTranslator] \u672A\u68C0\u6D4B\u5230 GM \u5B58\u50A8 API\uFF1A\u914D\u7F6E\u5C06\u9000\u5316\u4E3A\u7AD9\u70B9\u7EA7 localStorage\uFF0C\u5EFA\u8BAE\u4F7F\u7528 Tampermonkey / Violentmonkey \u6216 Via \u5B89\u88C5\u672C\u811A\u672C\u3002"
       );
     }
-    globalThis.__moyiOnFloatLongPress = openPanel;
-    globalThis.defineContentScript = (definition) => {
-      definition.main?.();
-    };
-    await Promise.resolve().then(() => (init_main(), main_exports));
+    init_main();
+    main_exports.default.main();
     const registerMenuCommand = getRegisterMenuCommand();
     const translateNow = () => {
       void Promise.resolve().then(() => (init_trans(), trans_exports)).then(({ translatePage: translatePage2 }) => {

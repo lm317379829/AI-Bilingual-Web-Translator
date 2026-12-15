@@ -19,7 +19,16 @@ function setup() {
     init_translationCache();
     Object.assign(globalThis, { gmStreamTranslateBatch, gmFetch, cacheKey,
       scope: translationScope, testOpenAICompatibleConnection, translateWithGoogle, getProviderMeta,
-      translateBatchWithOpenAICompatible, streamTranslateBatch, installBusShim, registerLocalBackground,
+      translateBatchWithOpenAICompatible, streamTranslateBatch, installBusShim, installStorageShim, registerLocalBackground,
+      loadTranslationCache, saveTranslationCache, clearTranslationCache, getConfig,
+      listenForDisconnect(onDisconnect) { portListeners.add(port => port.onDisconnect.addListener(onDisconnect)); },
+      initPage() {
+        init_trans();
+        findTranslationCandidates = () => globalThis.candidates;
+        beginTranslation = () => ({generation: 1});
+        renderTranslation = () => true;
+        return { translatePage, stopTranslation, idle: () => activeScheduler.waitForIdle() };
+      },
       initApi() { init_translateApi(); return { requestTranslation, requestBatchTranslation, streamBatchTranslation }; } });
   })();`, ctx);
   ctx.output = [];
@@ -146,8 +155,8 @@ test('escaped Google requests stay within 5000 bytes and round-trip Unicode', as
 test('aborting a stream completes its caller exactly once', () => {
   const c = setup();
   let finished = 0, disconnected = 0;
-  c.chrome = {runtime:{connect:()=>({onMessage:{addListener(){}}, onDisconnect:{addListener(){}},
-    postMessage(){}, disconnect(){disconnected++;}})}};
+  c.installBusShim();
+  c.listenForDisconnect(() => disconnected++);
   const done = () => finished++;
   const stream = c.initApi().streamBatchTranslation(['one','two'], {onDone:done, onError:done});
   stream.abort();
@@ -195,7 +204,8 @@ test('cancelling Google after one response prevents the next chunk', async () =>
 for (const providerId of ['google','opencode-go']) {
   test(`page cancellation reaches ${providerId} through the local message bus`, async () => {
     const c = setup(), controller = new AbortController();
-    c.chrome = { storage: {local:{get:key=>({[key]:{providerId,providers:{[providerId]:{apiKey:'dummy'}}}})}} };
+    c.GM_getValue = key => key === 'personal-translator-config' ? {providerId,providers:{[providerId]:{apiKey:'dummy'}}} : undefined;
+    c.installStorageShim();
     c.installBusShim();
     c.registerLocalBackground();
     const api = c.initApi();
@@ -208,3 +218,60 @@ for (const providerId of ['google','opencode-go']) {
     await assert.rejects(result, {name:'AbortError'});
   });
 }
+
+function cachePage(store = new Map()) {
+  const c = setup();
+  c.GM_getValue = key => structuredClone(store.get(key));
+  c.GM_setValue = (key, value) => store.set(key, structuredClone(value));
+  c.GM_deleteValue = key => store.delete(key);
+  c.installStorageShim();
+  return c;
+}
+test('userscript leaves Edge host APIs untouched', async () => {
+  const c = setup();
+  c.chrome = Object.freeze({storage:{},runtime:{}});
+  c.installStorageShim();
+  c.installBusShim();
+  assert.equal((await c.getConfig()).providerId, 'opencode-go');
+  assert.equal(c.chrome.runtime.sendMessage, undefined);
+  assert.equal(c.chrome.storage.local, undefined);
+});
+const pair = text => ({ language:'en', text, translation:'translated ' + text });
+test('stale tab snapshots preserve other translations and respect cache clearing', async () => {
+  const store = new Map(), a = cachePage(store), b = cachePage(store);
+  await a.loadTranslationCache();
+  await b.loadTranslationCache();
+  await a.saveTranslationCache([pair('first')]);
+  await b.saveTranslationCache([pair('second')]);
+  assert.equal(Object.keys(await a.loadTranslationCache()).length, 2);
+  await a.clearTranslationCache();
+  await b.saveTranslationCache([pair('third')]);
+  assert.deepEqual(Object.keys(await a.loadTranslationCache()), [a.cacheKey('en', 'third')]);
+});
+test('damaged and expired entries do not prevent reading valid cache data', async () => {
+  const valid = {t:'ok', at:Date.now()};
+  const c = cachePage(new Map([['moyi-translation-cache', { valid, broken:null, missing:{t:'bad'}, old:{at:1,t:'old'} }]]));
+  assert.deepEqual(Object.keys(await c.loadTranslationCache()), ['valid']);
+});
+test('translations triggered by scrolling are saved when the queue drains', async () => {
+  const c = cachePage(new Map([['personal-translator-config', {providerId:'google'}]]));
+  c.document = {body:{}, querySelector:()=>null};
+  c.location = {href:'https://example.org'};
+  c.innerHeight = 600;
+  const element = {getBoundingClientRect:()=>({top:2000,bottom:2100})};
+  c.candidates = [{text:'scroll for me', element}];
+  c.IntersectionObserver = class {
+    constructor(fn) { c.reveal = () => fn([{target:element,isIntersecting:true}]); }
+    observe() {} unobserve() {} disconnect() {}
+  };
+  c.installBusShim();
+  c.registerLocalBackground();
+  c.GM_xmlhttpRequest = opts => opts.onload({status:200, responseText:'[["已翻译"]]'});
+  const page = c.initPage();
+  assert.equal((await page.translatePage()).deferred, 1);
+  assert.equal(Object.keys(await c.loadTranslationCache()).length, 0);
+  c.reveal();
+  await page.idle();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(Object.values(await c.loadTranslationCache())[0]?.t, '已翻译');
+});
