@@ -2,7 +2,7 @@
 // @name         AI 网页双语翻译
 // @name:en      AI Bilingual Web Translator (Userscript)
 // @namespace    moyi-userscript
-// @version      0.1.8
+// @version      0.1.9
 // @description  网页双语翻译，支持谷歌翻译、OpenCode Go 和自定义 OpenAI 兼容接口。
 // @description:en  Bilingual web translation with Google Translate, OpenCode Go and custom OpenAI-compatible APIs.
 // @author       墨译
@@ -2337,18 +2337,21 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
   var init_translateApi = __esm({
     "chrome-plugin/src/utils/translateApi.ts"() {
       "use strict";
-      requestTranslation = async (text) => {
-        const response = await chrome.runtime.sendMessage({ type: "translate", text });
+      requestTranslation = async (text, signal) => {
+        const response = await chrome.runtime.sendMessage({ type: "translate", text, signal });
+        signal?.throwIfAborted();
         if (!response?.ok || !response.translation) throw new Error(response?.error || "\u7FFB\u8BD1\u5931\u8D25\u3002");
         return response.translation;
       };
-      requestBatchTranslation = async (paragraphs, maxBatchSize, pageContext2) => {
+      requestBatchTranslation = async (paragraphs, maxBatchSize, pageContext2, signal) => {
         const response = await chrome.runtime.sendMessage({
           type: "translate-batch",
+          signal,
           paragraphs,
           maxBatchSize,
           pageContext: pageContext2
         });
+        signal?.throwIfAborted();
         if (!response?.ok || !Array.isArray(response.translations)) throw new Error(response?.error || "\u6279\u91CF\u7FFB\u8BD1\u5931\u8D25\u3002");
         return response.translations;
       };
@@ -2362,7 +2365,7 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
         const port = chrome.runtime.connect({ name: "translate-batch-stream" });
         let settled = false;
         port.onMessage.addListener((message) => {
-          if (!message || typeof message !== "object") return;
+          if (settled || !message || typeof message !== "object") return;
           const msg = message;
           if (msg.type === "partial" && typeof msg.index === "number" && typeof msg.text === "string") {
             callbacks.onPartial(msg.index, msg.text);
@@ -2394,11 +2397,13 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
         });
         return {
           abort: () => {
+            if (settled) return;
             settled = true;
             try {
               port.disconnect();
             } catch {
             }
+            callbacks.onDone(0);
           }
         };
       };
@@ -2487,6 +2492,7 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
       activeScheduler = null;
       activeObserver = null;
       activeStreams = /* @__PURE__ */ new Set();
+      let pageRequests = new AbortController();
       sessionCache = null;
       sessionLanguage = "";
       pendingCacheWrites = [];
@@ -2507,6 +2513,8 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
         pageContext = extractPageContext();
       };
       cancelInFlight = () => {
+        pageRequests.abort();
+        pageRequests = new AbortController();
         activeObserver?.disconnect();
         activeObserver = null;
         for (const stream of activeStreams) stream.abort();
@@ -2527,10 +2535,11 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
       };
       sessionBackend = "openai";
       runBatch = async (items, generation) => {
+        if (generation !== pageGeneration) return;
         const states2 = items.map((item) => beginTranslation(item.element, item.text, item.typography));
         if (sessionBackend === "mt") {
           try {
-            const translations = await requestBatchTranslation(items.map((item) => item.text), items.length, pageContext);
+            const translations = await requestBatchTranslation(items.map((item) => item.text), items.length, pageContext, pageRequests.signal);
             if (generation !== pageGeneration) return;
             for (let i = 0; i < items.length; i += 1) {
               const translation = translations[i]?.trim();
@@ -2554,7 +2563,7 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
         const received = /* @__PURE__ */ new Set();
         if (items.length === 1) {
           try {
-            const translation = await requestTranslation(items[0].text);
+            const translation = await requestTranslation(items[0].text, pageRequests.signal);
             if (generation === pageGeneration) {
               if (renderTranslation(items[0].element, translation, states2[0].generation, items[0].typography)) {
                 translatedCount += 1;
@@ -2677,7 +2686,7 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
           if (isNearViewport(item.element)) visible.push(item);
           else offscreen.push(item);
         }
-        const effectiveBatchSize = Math.max(1, Math.min(maxBatchSize ?? BATCH_SIZE, 10));
+        const effectiveBatchSize = normalizeBatchSize(maxBatchSize, BATCH_SIZE, 10);
         const scheduler = new BatchingScheduler({
           batchSize: effectiveBatchSize,
           concurrency: CONCURRENCY,
@@ -3871,6 +3880,7 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
     }, signal);
   };
   var translateWithOpenAICompatible = async (request, signal) => {
+    signal?.throwIfAborted();
     if (!request.apiKey.trim()) throw new TranslationServiceError("\u8BF7\u5148\u5728\u63D2\u4EF6\u8BBE\u7F6E\u4E2D\u586B\u5199 API Key\u3002");
     if (!request.endpoint.trim()) throw new TranslationServiceError("\u8BF7\u5148\u586B\u5199 API Endpoint\u3002");
     if (!request.model.trim()) throw new TranslationServiceError("\u8BF7\u5148\u586B\u5199\u6A21\u578B\u540D\u79F0\u3002");
@@ -3946,6 +3956,7 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
       return extraction.content;
     } catch (error) {
       logger.error("provider.request.failure", { durationMs: Date.now() - startedAt, error });
+      signal?.throwIfAborted();
       if (error instanceof DOMException && error.name === "AbortError") {
         throw new TranslationServiceError("\u6A21\u578B\u8BF7\u6C42\u8D85\u8FC7 30 \u79D2\u4ECD\u672A\u54CD\u5E94\uFF0C\u8BF7\u68C0\u67E5 Endpoint\u3001\u7F51\u7EDC\u6216\u6A21\u578B\u670D\u52A1\u3002");
       }
@@ -3977,15 +3988,14 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
     }
     return results;
   };
+  const normalizeBatchSize = (value, fallback, limit) => Number.isInteger(value) && value > 0 ? Math.min(value, limit) : fallback;
   var translateBatchWithOpenAICompatible = async (request, signal) => {
-    const maxBatchSize = Math.min(request.maxBatchSize ?? 10, 20);
+    const maxBatchSize = normalizeBatchSize(request.maxBatchSize, 10, 20);
     const results = new Array(request.paragraphs.length).fill("");
     const allParagraphs = request.paragraphs;
     let batchIndex = 0;
     for (let i = 0; i < allParagraphs.length; i += maxBatchSize) {
-      if (signal?.aborted) {
-        throw new TranslationServiceError("\u6279\u91CF\u7FFB\u8BD1\u5DF2\u53D6\u6D88\u3002");
-      }
+      signal?.throwIfAborted();
       const batchStart = i;
       const batchEnd = Math.min(i + maxBatchSize, allParagraphs.length);
       const batch = allParagraphs.slice(batchStart, batchEnd);
@@ -3995,27 +4005,21 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
         batchSize: batch.length,
         totalBatches: Math.ceil(allParagraphs.length / maxBatchSize)
       });
-      try {
-        const rawResponse = await requestBatch(batch, { ...request, pageContext: request.pageContext }, signal);
-        const translations = extractTaggedTranslations(rawResponse, batch.length);
-        for (let j = 0; j < batch.length; j++) {
-          results[batchStart + j] = translations[j];
-        }
-        logger.info("provider.batch.success", {
-          batchIndex: batchIndex - 1,
-          durationMs: Date.now() - startedAt,
-          outputCharacters: rawResponse.length
-        });
-      } catch (error) {
-        const msg = error instanceof Error ? error.message : "\u6279\u91CF\u7FFB\u8BD1\u5931\u8D25";
-        for (let j = 0; j < batch.length; j++) {
-          results[batchStart + j] = `\u7FFB\u8BD1\u5931\u8D25\uFF1A${msg}`;
-        }
+      const rawResponse = await requestBatch(batch, request, signal);
+      const translations = extractTaggedTranslations(rawResponse, batch.length);
+      for (let j = 0; j < batch.length; j++) {
+        results[batchStart + j] = translations[j];
       }
+      logger.info("provider.batch.success", {
+        batchIndex: batchIndex - 1,
+        durationMs: Date.now() - startedAt,
+        outputCharacters: rawResponse.length
+      });
     }
     return results;
   };
   var requestBatch = async (paragraphs, request, signal) => {
+    signal?.throwIfAborted();
     if (!request.apiKey.trim()) throw new TranslationServiceError("\u8BF7\u5148\u5728\u63D2\u4EF6\u8BBE\u7F6E\u4E2D\u586B\u5199 API Key\u3002");
     if (!request.endpoint.trim()) throw new TranslationServiceError("\u8BF7\u5148\u586B\u5199 API Endpoint\u3002");
     if (!request.model.trim()) throw new TranslationServiceError("\u8BF7\u5148\u586B\u5199\u6A21\u578B\u540D\u79F0\u3002");
@@ -4087,6 +4091,7 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
       return extraction.content;
     } catch (error) {
       logger.error("provider.request.failure", { durationMs: Date.now() - startedAt, error });
+      signal?.throwIfAborted();
       if (error instanceof DOMException && error.name === "AbortError") {
         throw new TranslationServiceError("\u6A21\u578B\u8BF7\u6C42\u8D85\u8FC7 30 \u79D2\u4ECD\u672A\u54CD\u5E94\uFF0C\u8BF7\u68C0\u67E5 Endpoint\u3001\u7F51\u7EDC\u6216\u6A21\u578B\u670D\u52A1\u3002");
       }
@@ -4155,6 +4160,7 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
     return void 0;
   };
   var streamTranslateBatch = async (request, handlers, signal) => {
+    signal?.throwIfAborted();
     if (!request.apiKey.trim()) throw new TranslationServiceError("\u8BF7\u5148\u5728\u63D2\u4EF6\u8BBE\u7F6E\u4E2D\u586B\u5199 API Key\u3002");
     if (!request.endpoint.trim()) throw new TranslationServiceError("\u8BF7\u5148\u586B\u5199 API Endpoint\u3002");
     if (!request.model.trim()) throw new TranslationServiceError("\u8BF7\u5148\u586B\u5199\u6A21\u578B\u540D\u79F0\u3002");
@@ -4276,6 +4282,7 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
       return { completedCount };
     } catch (error) {
       logger.error("provider.stream.failure", { durationMs: Date.now() - startedAt, error });
+      signal?.throwIfAborted();
       if (error instanceof DOMException && error.name === "AbortError") {
         throw new TranslationServiceError("\u6A21\u578B\u8BF7\u6C42\u8D85\u8FC7 30 \u79D2\u4ECD\u672A\u54CD\u5E94\uFF0C\u8BF7\u68C0\u67E5 Endpoint\u3001\u7F51\u7EDC\u6216\u6A21\u578B\u670D\u52A1\u3002");
       }
@@ -4315,13 +4322,14 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
     validateEndpointUrl(request.endpoint);
     return normalizeEndpoint4(request.endpoint);
   };
-  var translateOne = async (endpoint, fromLang, toLang, text, signal) => {
+  var translateOne = async (endpoint, fromLang, toLang, escapedText, signal) => {
+    signal?.throwIfAborted();
     const controller = new AbortController();
     const timeout = globalThis.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS4);
     const abortFromCaller = () => controller.abort();
     signal?.addEventListener("abort", abortFromCaller, { once: true });
     try {
-      const body = JSON.stringify([[[escapeForHtml(text)], fromLang, toLang], GOOGLE_TRANSLATE_CLIENT]);
+      const body = JSON.stringify([[[escapedText], fromLang, toLang], GOOGLE_TRANSLATE_CLIENT]);
       const response = await gmFetch(endpoint, {
         method: "POST",
         signal: controller.signal,
@@ -4342,6 +4350,7 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
       return unescapeHtml(result[0][0]);
     } catch (error) {
       if (error instanceof TranslationServiceError) throw error;
+      signal?.throwIfAborted();
       if (error instanceof DOMException && error.name === "AbortError") {
         throw new TranslationServiceError("\u8C37\u6B4C\u7FFB\u8BD1\u8BF7\u6C42\u8D85\u8FC7 30 \u79D2\u4ECD\u672A\u54CD\u5E94\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\uFF08Google \u670D\u52A1\u5728\u56FD\u5185\u901A\u5E38\u65E0\u6CD5\u76F4\u8FDE\uFF09\u3002");
       }
@@ -4356,12 +4365,18 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
     const endpoint = guardGoogleRequest(request);
     const fromLang = "auto";
     const toLang = googleTargetLang(request.targetLanguage);
-    const { chunks, itemOfChunk } = splitOverlongParagraphs(texts, GOOGLE_MAX_ITEM_BYTES);
-    const chunkResults = [];
-    for (const chunk of chunks) {
-      chunkResults.push(await translateOne(endpoint, fromLang, toLang, chunk, signal));
+    const results = [];
+    for (const text of texts) {
+      signal?.throwIfAborted();
+      const parts = [];
+      if (text.trim()) {
+        for (const chunk of splitGoogleText(text)) {
+          parts.push(await translateOne(endpoint, fromLang, toLang, chunk, signal));
+        }
+      }
+      results.push(parts.join(""));
     }
-    return rejoinChunkTranslations(chunkResults, itemOfChunk, texts.length);
+    return results;
   };
   var testGoogleConnection = async (request, signal) => {
     const results = await translateWithGoogle(["hi"], { ...request, targetLanguage: "\u7B80\u4F53\u4E2D\u6587" }, signal);
@@ -4375,51 +4390,32 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
     testConnection: testGoogleConnection
   };
 
-  // chrome-plugin/src/service/mt.ts
-  var splitByUtf8Bytes = (text, maxBytes) => {
-    const encoder = new TextEncoder();
-    const decoder = new TextDecoder();
-    const bytes = encoder.encode(text);
-    if (bytes.length <= maxBytes) return [text];
-    const chunks = [];
+  // Google limits the escaped HTML text. Keep UTF-8 characters and HTML entities intact.
+  const splitGoogleText = function* (text) {
+    const html = escapeForHtml(text);
+    if (html.length <= Math.floor(GOOGLE_MAX_ITEM_BYTES / 3)) {
+      yield html;
+      return;
+    }
+    const bytes = new TextEncoder().encode(html);
+    const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
     let start = 0;
-    let end = 0;
-    while (end < bytes.length) {
-      end = Math.min(start + maxBytes, bytes.length);
+    while (start < bytes.length) {
+      let end = Math.min(start + GOOGLE_MAX_ITEM_BYTES, bytes.length);
       if (end < bytes.length) {
         while (end > start && (bytes[end] & 192) === 128) end -= 1;
+        // The longest entity emitted by escapeForHtml is &quot; (six ASCII bytes).
+        for (let i = end - 1; i >= end - 5; i--) {
+          if (bytes[i] === 59) break;
+          if (bytes[i] === 38) {
+            end = i;
+            break;
+          }
+        }
       }
-      chunks.push(decoder.decode(bytes.subarray(start, end)));
+      yield decoder.decode(bytes.subarray(start, end));
       start = end;
     }
-    return chunks;
-  };
-  var splitOverlongParagraphs = (texts, maxBytes) => {
-    const chunks = [];
-    const itemOfChunk = [];
-    texts.forEach((text, itemIndex) => {
-      if (text.trim().length === 0) return;
-      const parts = splitByUtf8Bytes(text, maxBytes);
-      for (const part of parts) {
-        chunks.push(part);
-        itemOfChunk.push(itemIndex);
-      }
-    });
-    return { chunks, itemOfChunk };
-  };
-  var rejoinChunkTranslations = (chunkTranslations, itemOfChunk, count) => {
-    const out = new Array(count).fill("");
-    const parts = Array.from({ length: count }, () => []);
-    for (let k = 0; k < chunkTranslations.length; k += 1) {
-      const itemIndex = itemOfChunk[k];
-      if (itemIndex >= 0 && itemIndex < count && chunkTranslations[k]) {
-        parts[itemIndex].push(chunkTranslations[k]);
-      }
-    }
-    for (let i = 0; i < count; i += 1) {
-      if (parts[i].length > 0) out[i] = parts[i].join("\n");
-    }
-    return out;
   };
   var MT_ADAPTERS = {
     google: googleAdapter
@@ -4749,12 +4745,12 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
             logger.info("background.batch_translation.start", { paragraphCount: safeParagraphs.length, model: config.model, maxBatchSize, hasContext: Boolean(safeContext) });
             if (isMtBackend(config)) {
               const adapter = getMtAdapter(config.providerId);
-              const translations2 = await adapter.translateBatch(safeParagraphs, buildMtRequest(config));
+              const translations2 = await adapter.translateBatch(safeParagraphs, buildMtRequest(config), message.signal);
               logger.info("background.batch_translation.success", { backend: config.providerId, paragraphCount: safeParagraphs.length, outputCharacters: translations2.join("").length });
               sendResponse({ ok: true, translations: translations2 });
               return;
             }
-            const translations = await translateBatchWithOpenAICompatible({ ...config, paragraphs: safeParagraphs, maxBatchSize, pageContext: safeContext });
+            const translations = await translateBatchWithOpenAICompatible({ ...config, paragraphs: safeParagraphs, maxBatchSize, pageContext: safeContext }, message.signal);
             logger.info("background.batch_translation.success", { paragraphCount: safeParagraphs.length, outputCharacters: translations.join("").length });
             sendResponse({ ok: true, translations });
             return;
@@ -4765,13 +4761,13 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
           logger.info("background.translation.start", { inputCharacters: safeText.length, model: config.model });
           if (isMtBackend(config)) {
             const adapter = getMtAdapter(config.providerId);
-            const translations = await adapter.translateBatch([safeText], buildMtRequest(config));
+            const translations = await adapter.translateBatch([safeText], buildMtRequest(config), message.signal);
             const translation2 = translations[0] ?? "";
             logger.info("background.translation.success", { backend: config.providerId, outputCharacters: translation2.length });
             sendResponse({ ok: true, translation: translation2 });
             return;
           }
-          const translation = await translateWithOpenAICompatible({ ...config, text: safeText });
+          const translation = await translateWithOpenAICompatible({ ...config, text: safeText }, message.signal);
           logger.info("background.translation.success", { outputCharacters: translation.length });
           sendResponse({ ok: true, translation });
         } catch (error) {
