@@ -2,7 +2,7 @@
 // @name         AI 网页双语翻译
 // @name:en      AI Bilingual Web Translator (Userscript)
 // @namespace    moyi-userscript
-// @version      0.1.11
+// @version      0.1.15
 // @description  网页双语翻译，支持谷歌翻译、OpenCode Go 和自定义 OpenAI 兼容接口。
 // @description:en  Bilingual web translation with Google Translate, OpenCode Go and custom OpenAI-compatible APIs.
 // @author       墨译
@@ -332,6 +332,7 @@
           ...DEFAULT_CONFIG,
           ...result[STORAGE_KEY]
         };
+        merged.disableReasoning = merged.disableReasoning !== false;
         merged.translationStyle = sanitizeTranslationStylePreset(merged.translationStyle);
         merged.translationColor = sanitizeTranslationColor(merged.translationColor);
         merged.translationFontSize = sanitizeTranslationFontSize(merged.translationFontSize);
@@ -1445,9 +1446,6 @@
           class: "hint",
           text: "\u8C37\u6B4C\u7FFB\u8BD1\u4F7F\u7528 Google \u7FFB\u8BD1\u670D\u52A1\u7AEF\u70B9\uFF1A\u65E0\u9700\u5BC6\u94A5\u4E0E\u63A5\u53E3\u5730\u5740\uFF0C\u76F4\u63A5\u70B9\u300C\u6D4B\u8BD5\u8FDE\u63A5\u300D\u5373\u53EF\u9A8C\u8BC1\u3002\u8BE5\u7AEF\u70B9\u4E3A\u672A\u516C\u5F00\u7684\u5728\u7EBF\u670D\u52A1\uFF08\u975E Google \u5546\u4E1A SLA\uFF09\uFF0C\u6587\u672C\u4F1A\u53D1\u9001\u5230 Google \u670D\u52A1\u5668\uFF1BGoogle \u670D\u52A1\u5728\u56FD\u5185\u901A\u5E38\u65E0\u6CD5\u76F4\u8FDE\uFF0C\u6D4B\u8BD5\u5931\u8D25\u591A\u534A\u662F\u7F51\u7EDC\u4E0D\u53EF\u8FBE\u3002"
         });
-        const disableReasoningInput = el("input", { type: "checkbox" });
-        disableReasoningInput.checked = config.disableReasoning;
-        const reasoningLine = el("label", { class: "checkline" }, disableReasoningInput, el("span", { text: "\u5173\u95ED\u63A8\u7406\u6A21\u5F0F\uFF08\u7701 token\uFF0C\u5EFA\u8BAE\u805A\u5408\u6E20\u9053\u5F00\u542F\uFF09" }));
         const deleteButton = el("button", { class: "act danger", type: "button", text: "\u5220\u9664\u8BE5\u81EA\u5B9A\u4E49\u670D\u52A1\u5546" });
         deleteButton.hidden = !(isCustomProviderId(selectedId) && config.providers[selectedId]);
         deleteButton.addEventListener("click", () => {
@@ -1475,6 +1473,8 @@
             }
           })();
         });
+        const disableReasoningInput = el("input", { type: "checkbox" });
+        disableReasoningInput.checked = config.disableReasoning;
         const testButton = el("button", { class: "act", type: "button", text: "\u6D4B\u8BD5\u8FDE\u63A5" });
         testButton.addEventListener("click", () => {
           void (async () => {
@@ -1491,13 +1491,14 @@
                 endpoint: endpointValue,
                 apiKey: keyValue,
                 model: modelInput.value.trim(),
+                disableReasoning: disableReasoningInput.checked,
                 kind: getProviderMeta(state.selectedProviderId).kind,
                 providerId: state.selectedProviderId
               });
               if (!result?.ok) throw new Error(result?.error || "\u6A21\u578B\u8FDE\u63A5\u5931\u8D25\u3002");
               setStatus(statusBox, "\u8FDE\u63A5\u6210\u529F\u3002", "ok");
             } catch (error) {
-              setStatus(statusBox, `\u8FDE\u63A5\u5931\u8D25\uFF1A${error instanceof Error ? error.message : "\u672A\u77E5\u9519\u8BEF"}\u3002\u8BF7\u68C0\u67E5 API Key \u6216 Base URL\u3002`, "error");
+              setStatus(statusBox, `连接失败：${error instanceof Error ? error.message : "未知错误"}`, "error");
             } finally {
               testButton.disabled = false;
             }
@@ -1560,8 +1561,8 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
               await saveConfig({
                 ...base,
                 providerId: state.selectedProviderId,
-                providers: { ...base.providers, [state.selectedProviderId]: entry },
-                disableReasoning: disableReasoningInput.checked
+                disableReasoning: isMt ? base.disableReasoning : disableReasoningInput.checked,
+                providers: { ...base.providers, [state.selectedProviderId]: entry }
               });
               const verified = await getConfig();
               state.config = verified;
@@ -1590,8 +1591,8 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
             modelInput,
             el("div", { class: "row", style: "margin-top:8px;" }, fetchModelsButton)
           ),
+          isMt ? el("div") : el("label", { class: "checkline" }, disableReasoningInput, el("span", { text: "关闭思考（取消勾选后使用低强度思考 low）" })),
           el("div", { class: "row", style: "margin-top:8px;" }, testButton),
-          isMt ? el("div") : reasoningLine,
           el("div", { class: "row", style: "margin-top:6px;" }, saveButton, deleteButton),
           statusBox
         );
@@ -3488,11 +3489,12 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
     return map;
   };
   const translationScope = (config) => {
-    const { targetLanguage, providerId, endpoint, model, promptStyle, useCustomPrompt, customPrompt, disableReasoning } = config;
+    const { targetLanguage, providerId, endpoint, model, promptStyle, useCustomPrompt, customPrompt } = config;
     const settings = isMtProviderId(providerId) ? [providerId] :
-      [providerId, endpoint, model, promptStyle, useCustomPrompt ? customPrompt : null, disableReasoning];
+      [providerId, endpoint, model, promptStyle, useCustomPrompt ? customPrompt : null, config.disableReasoning !== false];
     return `${targetLanguage}:${hashText(JSON.stringify(settings))}`;
   };
+  const gmTimeoutError = () => new TranslationServiceError("油猴网络请求超时，请检查网络或稍后重试。");
   var gmFetch = (input, init) => new Promise((resolve, reject) => {
     const api = getGm();
     if (!api || typeof api.xmlhttpRequest !== "function") {
@@ -3558,7 +3560,7 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
         ontimeout: () => {
           if (settled) return;
           settled = true;
-          reject(new DOMException("The operation was aborted due to timeout.", "AbortError"));
+          reject(gmTimeoutError());
         }
       });
     } catch (error) {
@@ -3569,16 +3571,19 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
 
   // chrome-plugin/src/service/templates.ts
   init_prompts();
+  const translationInstruction = (options) => options?.disableReasoning === false
+    ? "Do not include reasoning or explanations in the output."
+    : "Translate directly without reasoning, analysis or explanations.";
   var SYSTEM_PROMPT = [
     "You are a professional translator.",
-    "Output only the translation, without explanations or introductory text.",
+    "Output only the translation, without introductory text.",
     "Preserve paragraph structure and meaningful formatting.",
     "Keep proper nouns, code, URLs, file names, and identifiers unchanged."
   ].join(" ");
   var buildMessages = (input, targetLanguage, promptOptions) => {
     const systemPrompt = promptOptions ? `${SYSTEM_PROMPT} ${buildStyleGuidance(promptOptions.promptStyle, promptOptions.useCustomPrompt, promptOptions.customPrompt)}` : SYSTEM_PROMPT;
     return [
-      { role: "system", content: systemPrompt },
+      { role: "system", content: `${systemPrompt} ${translationInstruction(promptOptions)}` },
       {
         role: "user",
         content: `Translate the following text into ${targetLanguage}. If it is already in the target language, return it unchanged.
@@ -3603,7 +3608,7 @@ ${input}`
     if (promptOptions) {
       lines.push(buildStyleGuidance(promptOptions.promptStyle, promptOptions.useCustomPrompt, promptOptions.customPrompt));
     }
-    lines.push(...FORMAT_CONTRACT);
+    lines.push(translationInstruction(promptOptions), ...FORMAT_CONTRACT);
     return lines.join(" ");
   };
   var buildBatchMessages = (paragraphs, targetLanguage, context, promptOptions) => [
@@ -3802,7 +3807,7 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
     if (!Array.isArray(value)) return void 0;
     const parts = value.map((part) => {
       if (typeof part === "string") return part;
-      if (!part || typeof part !== "object") return "";
+      if (!part || typeof part !== "object" || part.type === "reasoning" || part.type === "reasoning_text" || part.type === "thinking") return "";
       const item = part;
       return [item.text, item.content, item.value].find((candidate) => typeof candidate === "string" && candidate.trim()) ?? "";
     }).filter(Boolean);
@@ -3824,18 +3829,13 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
         if (content) return { content, source: "content" };
         const refusal = contentToText(msg.refusal);
         if (refusal) return { content: refusal, source: "refusal" };
-        const reasoning = contentToText(msg.reasoning);
-        if (reasoning) return { content: reasoning, source: "reasoning" };
       }
-      const choiceText = contentToText(item.text) ?? contentToText(item.content) ?? contentToText(item.reasoning);
-      if (choiceText) {
-        const source = item.reasoning ? "reasoning" : "text";
-        return { content: choiceText, source };
-      }
+      const choiceText = contentToText(item.text) ?? contentToText(item.content);
+      if (choiceText) return { content: choiceText, source: "text" };
     }
     const output = Array.isArray(value.output) ? value.output : [];
     for (const item of output) {
-      if (!item || typeof item !== "object") continue;
+      if (!item || typeof item !== "object" || item.type === "reasoning" || item.type === "thinking") continue;
       const content = item.content;
       const result = contentToText(content) ?? contentToText(item.text);
       if (result) return { content: result, source: "content" };
@@ -3871,7 +3871,7 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
     const content = message ? contentToText(message.content) : void 0;
     const reasoningContent = message ? message.reasoning_content : void 0;
     if (finish === "length" && !content && typeof reasoningContent === "string" && reasoningContent.trim()) {
-      return "\u770B\u8D77\u6765\u6A21\u578B\u628A\u8F93\u51FA\u914D\u989D\u7528\u5728\u4E86\u601D\u7EF4\u94FE\u4E0A\uFF08\u6B63\u6587\u4E3A\u7A7A\u4E14 finish_reason=length\uFF09\uFF1A\u8BF7\u6C42\u53EF\u80FD\u8F6E\u6362\u5230\u4E86\u63A8\u7406\u6A21\u578B\uFF0C\u6216\u7F51\u5173\u672A\u900F\u4F20\u300C\u5173\u95ED\u63A8\u7406\u300D\u8BBE\u7F6E\u3002\u8BF7\u6539\u9009\u666E\u901A\u6A21\u578B\uFF0C\u786E\u8BA4\u5DF2\u5F00\u542F\u300C\u5173\u95ED\u63A8\u7406\u6A21\u5F0F\u300D\uFF0C\u6216\u5728\u7F51\u5173/\u670D\u52A1\u5546\u4FA7\u5173\u95ED\u8BE5\u6A21\u578B\u7684\u601D\u7EF4\u94FE\u540E\u91CD\u8BD5\u3002";
+      return "模型在生成译文前已用完输出额度。请改用支持关闭思考的模型，或在服务商侧关闭推理。";
     }
     if (finish === "stop" && !content && !contentToText(message?.refusal)) {
       return "\u6A21\u578B\u8FD4\u56DE\u4E86\u7A7A\u6B63\u6587\uFF08finish_reason=stop\uFF09\uFF1A\u53EF\u80FD\u662F\u5185\u5BB9\u88AB\u7B56\u7565\u62D2\u7EDD\u6216\u7A7A\u56DE\u590D\uFF0C\u8BF7\u68C0\u67E5\u539F\u6587\u540E\u91CD\u8BD5\uFF1B\u82E5\u4F7F\u7528\u6A21\u578B\u805A\u5408\u8F6E\u6362\uFF0C\u5EFA\u8BAE\u786E\u8BA4\u672A\u9009\u4E2D\u63A8\u7406\u6A21\u578B\u3002";
@@ -3888,11 +3888,38 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
     if (!payload || typeof payload !== "object") return typeof payload;
     return Object.keys(payload).slice(0, 12).join(", ") || "\u7A7A\u5BF9\u8C61";
   };
+  const startTranslationTimer = (onTimeout, { stream = false } = {}) => {
+    const seconds = stream ? 120 : 30;
+    const error = () => new TranslationServiceError(stream
+      ? `模型连续 ${seconds} 秒未返回新译文，请稍后重试。`
+      : `模型请求超过 ${seconds} 秒仍未完成，请检查接口地址、网络或模型服务。`);
+    let timer = globalThis.setTimeout(onTimeout, seconds * 1000);
+    const clear = () => {
+      globalThis.clearTimeout(timer);
+      timer = null;
+    };
+    const progress = () => {
+      if (!stream || timer === null) return;
+      clear();
+      timer = globalThis.setTimeout(onTimeout, seconds * 1000);
+    };
+    return { clear, progress, error };
+  };
+  // Chat Completions gateways do not share a single thinking switch.
+  const translationOptions = ({ model, disableReasoning }) => {
+    if (disableReasoning === false) return { reasoning_effort: "low" };
+    const id = model.trim().toLowerCase().split("/").pop();
+    if (/^deepseek(?:-|$)/.test(id)) return { thinking: { type: "disabled" } };
+    if (/^qwen[34]/.test(id)) return { enable_thinking: false };
+    if (/^gpt-5\.[1-9](?:-|$)/.test(id)) return { reasoning_effort: "none" };
+    // Unknown gateways may reject provider-specific options. Use the direct translation prompt.
+    return {};
+  };
   var testOpenAICompatibleConnection = async (request, signal) => {
     return translateWithOpenAICompatible({
       ...request,
       text: "hi",
-      maxTokens: 16
+      maxTokens: request.disableReasoning === false ? 512 : 16
     }, signal);
   };
   var translateWithOpenAICompatible = async (request, signal) => {
@@ -3905,17 +3932,15 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
     const startedAt = Date.now();
     const url = normalizeEndpoint(request.endpoint);
     const maxTokens = request.maxTokens ?? 8192;
-    const disableReasoning = request.disableReasoning ?? false;
-    const requestOverrides = disableReasoning ? { enable_thinking: false, thinking: { type: "disabled" } } : {};
+    const requestOverrides = translationOptions(request);
     logger.info("provider.request.start", {
       url,
       model: request.model,
       targetLanguage: request.targetLanguage,
       inputCharacters: request.text.length,
-      maxTokens,
-      disableReasoning
+      maxTokens
     });
-    const timeout = globalThis.setTimeout(() => controller.abort(), 3e4);
+    const timeout = startTranslationTimer(() => controller.abort());
     const abortFromCaller = () => controller.abort();
     signal?.addEventListener("abort", abortFromCaller, { once: true });
     let response;
@@ -3932,11 +3957,7 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
           temperature: 0,
           max_tokens: maxTokens,
           ...requestOverrides,
-          messages: buildMessages(request.text, request.targetLanguage, {
-            promptStyle: request.promptStyle,
-            useCustomPrompt: request.useCustomPrompt,
-            customPrompt: request.customPrompt
-          })
+          messages: buildMessages(request.text, request.targetLanguage, request)
         })
       });
       logger.info("provider.response.received", {
@@ -3965,20 +3986,15 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
         logger.error("provider.response.unrecognized", { shape: describeResponseShape(payload), choices: detail });
         throw new TranslationServiceError(buildUnrecognizedMessage(payload, detail));
       }
-      if (extraction.source === "reasoning") {
-        logger.info("provider.response.reasoning_extracted", { durationMs: Date.now() - startedAt, outputCharacters: extraction.content.length, model: request.model });
-      }
       logger.info("provider.request.success", { durationMs: Date.now() - startedAt, outputCharacters: extraction.content.length });
       return extraction.content;
     } catch (error) {
       logger.error("provider.request.failure", { durationMs: Date.now() - startedAt, error });
       signal?.throwIfAborted();
-      if (error instanceof DOMException && error.name === "AbortError") {
-        throw new TranslationServiceError("\u6A21\u578B\u8BF7\u6C42\u8D85\u8FC7 30 \u79D2\u4ECD\u672A\u54CD\u5E94\uFF0C\u8BF7\u68C0\u67E5 Endpoint\u3001\u7F51\u7EDC\u6216\u6A21\u578B\u670D\u52A1\u3002");
-      }
+      if (controller.signal.aborted) throw timeout.error();
       throw error;
     } finally {
-      globalThis.clearTimeout(timeout);
+      timeout.clear();
       signal?.removeEventListener("abort", abortFromCaller);
     }
   };
@@ -4043,8 +4059,7 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
     const startedAt = Date.now();
     const url = normalizeEndpoint(request.endpoint);
     const maxTokens = request.maxTokens ?? 8192;
-    const disableReasoning = request.disableReasoning ?? false;
-    const requestOverrides = disableReasoning ? { enable_thinking: false, thinking: { type: "disabled" } } : {};
+    const requestOverrides = translationOptions(request);
     const context = (request.pageContext ?? "").trim();
     const contextSuffix = context ? `Context for translation: ${context}` : "";
     logger.info("provider.request.start", {
@@ -4053,12 +4068,11 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
       targetLanguage: request.targetLanguage,
       inputCharacters: paragraphs.join(" ").length,
       maxTokens,
-      disableReasoning,
       isBatch: true,
       batchSize: paragraphs.length,
       hasContext: Boolean(context)
     });
-    const timeout = globalThis.setTimeout(() => controller.abort(), 3e4);
+    const timeout = startTranslationTimer(() => controller.abort());
     const abortFromCaller = () => controller.abort();
     signal?.addEventListener("abort", abortFromCaller, { once: true });
     let response;
@@ -4075,7 +4089,7 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
           temperature: 0,
           max_tokens: maxTokens,
           ...requestOverrides,
-          messages: buildBatchMessages(paragraphs, request.targetLanguage, contextSuffix, { promptStyle: request.promptStyle, useCustomPrompt: request.useCustomPrompt, customPrompt: request.customPrompt })
+          messages: buildBatchMessages(paragraphs, request.targetLanguage, contextSuffix, request)
         })
       });
       logger.info("provider.response.received", {
@@ -4108,12 +4122,10 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
     } catch (error) {
       logger.error("provider.request.failure", { durationMs: Date.now() - startedAt, error });
       signal?.throwIfAborted();
-      if (error instanceof DOMException && error.name === "AbortError") {
-        throw new TranslationServiceError("\u6A21\u578B\u8BF7\u6C42\u8D85\u8FC7 30 \u79D2\u4ECD\u672A\u54CD\u5E94\uFF0C\u8BF7\u68C0\u67E5 Endpoint\u3001\u7F51\u7EDC\u6216\u6A21\u578B\u670D\u52A1\u3002");
-      }
+      if (controller.signal.aborted) throw timeout.error();
       throw error;
     } finally {
-      globalThis.clearTimeout(timeout);
+      timeout.clear();
       signal?.removeEventListener("abort", abortFromCaller);
     }
   };
@@ -4175,6 +4187,19 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
     }
     return void 0;
   };
+  const createSseLineHandler = (dispatchEvents, timeout) => (line) => {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("data:")) return;
+    const data = trimmed.slice(5).trim();
+    if (!data || data === "[DONE]") return;
+    try {
+      const delta = extractStreamDelta(JSON.parse(data));
+      if (!delta) return;
+      if (delta.trim()) timeout.progress();
+      dispatchEvents(delta);
+    } catch {
+    }
+  };
   var streamTranslateBatch = async (request, handlers, signal) => {
     signal?.throwIfAborted();
     if (!request.apiKey.trim()) throw new TranslationServiceError("\u8BF7\u5148\u5728\u63D2\u4EF6\u8BBE\u7F6E\u4E2D\u586B\u5199 API Key\u3002");
@@ -4186,8 +4211,7 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
     const startedAt = Date.now();
     const url = normalizeEndpoint(request.endpoint);
     const maxTokens = request.maxTokens ?? 8192;
-    const disableReasoning = request.disableReasoning ?? false;
-    const requestOverrides = disableReasoning ? { enable_thinking: false, thinking: { type: "disabled" } } : {};
+    const requestOverrides = translationOptions(request);
     const context = (request.pageContext ?? "").trim();
     const contextSuffix = context ? `Context for translation: ${context}` : "";
     const parser = createTagStreamParser(paragraphs.length);
@@ -4197,11 +4221,10 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
       targetLanguage: request.targetLanguage,
       inputCharacters: paragraphs.join(" ").length,
       maxTokens,
-      disableReasoning,
       batchSize: paragraphs.length,
       hasContext: Boolean(context)
     });
-    const timeout = globalThis.setTimeout(() => controller.abort(), 3e4);
+    const timeout = startTranslationTimer(() => controller.abort(), { stream: true });
     const abortFromCaller = () => controller.abort();
     signal?.addEventListener("abort", abortFromCaller, { once: true });
     const dispatchEvents = (delta) => {
@@ -4224,7 +4247,7 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
           max_tokens: maxTokens,
           stream: true,
           ...requestOverrides,
-          messages: buildBatchMessages(paragraphs, request.targetLanguage, contextSuffix, { promptStyle: request.promptStyle, useCustomPrompt: request.useCustomPrompt, customPrompt: request.customPrompt })
+          messages: buildBatchMessages(paragraphs, request.targetLanguage, contextSuffix, request)
         })
       });
       logger.info("provider.stream.response.received", {
@@ -4263,18 +4286,7 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let sseBuffer = "";
-      const handleSseLine = (line) => {
-        const trimmed = line.trim();
-        if (!trimmed.startsWith("data:")) return;
-        const data = trimmed.slice(5).trim();
-        if (!data || data === "[DONE]") return;
-        try {
-          const json = JSON.parse(data);
-          const delta = extractStreamDelta(json);
-          if (delta) dispatchEvents(delta);
-        } catch {
-        }
-      };
+      const handleSseLine = createSseLineHandler(dispatchEvents, timeout);
       try {
         for (; ; ) {
           const { done, value } = await reader.read();
@@ -4299,12 +4311,10 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
     } catch (error) {
       logger.error("provider.stream.failure", { durationMs: Date.now() - startedAt, error });
       signal?.throwIfAborted();
-      if (error instanceof DOMException && error.name === "AbortError") {
-        throw new TranslationServiceError("\u6A21\u578B\u8BF7\u6C42\u8D85\u8FC7 30 \u79D2\u4ECD\u672A\u54CD\u5E94\uFF0C\u8BF7\u68C0\u67E5 Endpoint\u3001\u7F51\u7EDC\u6216\u6A21\u578B\u670D\u52A1\u3002");
-      }
+      if (controller.signal.aborted) throw timeout.error();
       throw error;
     } finally {
-      globalThis.clearTimeout(timeout);
+      timeout.clear();
       signal?.removeEventListener("abort", abortFromCaller);
     }
   };
@@ -4487,8 +4497,7 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
     const startedAt = Date.now();
     const url = `${normalizeBaseUrl(request.endpoint)}/chat/completions`;
     const maxTokens = request.maxTokens ?? 8192;
-    const disableReasoning = request.disableReasoning ?? false;
-    const requestOverrides = disableReasoning ? { enable_thinking: false, thinking: { type: "disabled" } } : {};
+    const requestOverrides = translationOptions(request);
     const context = (request.pageContext ?? "").trim();
     const contextSuffix = context ? `Context for translation: ${context}` : "";
     const parser = createTagStreamParser(paragraphs.length);
@@ -4498,25 +4507,12 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
         else if (event.partial) handlers.onPartial(event.partial.index, event.partial.text);
       }
     };
-    const handleSseLine = (line) => {
-      const trimmed = line.trim();
-      if (!trimmed.startsWith("data:")) return;
-      const data = trimmed.slice(5).trim();
-      if (!data || data === "[DONE]") return;
-      try {
-        const json = JSON.parse(data);
-        const delta = extractStreamDelta(json);
-        if (delta) dispatchEvents(delta);
-      } catch {
-      }
-    };
     logger.info("provider.stream.start", {
       url,
       model: request.model,
       targetLanguage: request.targetLanguage,
       inputCharacters: paragraphs.join(" ").length,
       maxTokens,
-      disableReasoning,
       batchSize: paragraphs.length,
       hasContext: Boolean(context),
       transport: "gm_xmlhttp_request"
@@ -4529,7 +4525,7 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
       const finish = (outcome) => {
         if (settled) return;
         settled = true;
-        globalThis.clearTimeout(timeout);
+        timeout.clear();
         signal?.removeEventListener("abort", abortFromCaller);
         outcome();
       };
@@ -4543,8 +4539,8 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
         }
       };
       const abortFromCaller = () => cancel(new DOMException("The operation was aborted.", "AbortError"));
-      const onTimeout = () => cancel(new Error("模型请求超过 30 秒，请检查接口地址、网络或模型服务。"));
-      const timeout = globalThis.setTimeout(onTimeout, 3e4);
+      const timeout = startTranslationTimer(() => cancel(timeout.error()), { stream: true });
+      const handleSseLine = createSseLineHandler(dispatchEvents, timeout);
       signal?.addEventListener("abort", abortFromCaller, { once: true });
       // GM reports cumulative text. The final load may contain another partial or complete frame.
       const consumeText = (text) => {
@@ -4601,12 +4597,7 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
             max_tokens: maxTokens,
             stream: true,
             ...requestOverrides,
-            messages: buildBatchMessages(
-              paragraphs,
-              request.targetLanguage,
-              contextSuffix,
-              { promptStyle: request.promptStyle, useCustomPrompt: request.useCustomPrompt, customPrompt: request.customPrompt }
-            )
+            messages: buildBatchMessages(paragraphs, request.targetLanguage, contextSuffix, request)
           }),
           onprogress: (response) => {
             if (settled || response.status >= 400) return;
@@ -4627,7 +4618,7 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
           onabort: () => {
             finish(() => reject(new DOMException("The operation was aborted.", "AbortError")));
           },
-          ontimeout: onTimeout
+          ontimeout: () => cancel(gmTimeoutError())
         });
       } catch (error) {
         finish(() => reject(error instanceof Error ? error : new TypeError("GM_xmlhttpRequest \u8C03\u7528\u5931\u8D25\u3002")));
@@ -4733,7 +4724,7 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
             const model = overrides.model?.trim() ?? "";
             if (!endpoint) throw new Error("\u8BF7\u586B\u5199\u63A5\u53E3\u5730\u5740\u3002");
             validateEndpointUrl(endpoint);
-            const effective = { ...config, endpoint, apiKey, model };
+            const effective = { ...config, endpoint, apiKey, model, disableReasoning: overrides.disableReasoning ?? config.disableReasoning };
             logger.info("background.connection_test.start", { model, endpoint, kind: overrides.kind ?? "" });
             if (overrides.kind === "mt") {
               const mtId = isMtProviderId(overrides.providerId) ? overrides.providerId : "";
