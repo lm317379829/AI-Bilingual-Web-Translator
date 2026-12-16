@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
+const { getEventListeners } = require('node:events');
 const source = require('node:fs').readFileSync(`${__dirname}/Translate.js`, 'utf8');
 // Run the bundled service code without booting the page UI.
 function setup() {
@@ -22,6 +23,18 @@ function setup() {
       translateBatchWithOpenAICompatible, streamTranslateBatch, installBusShim, installStorageShim, registerLocalBackground,
       loadTranslationCache, saveTranslationCache, clearTranslationCache, getConfig,
       listenForDisconnect(onDisconnect) { portListeners.add(port => port.onDisconnect.addListener(onDisconnect)); },
+      initMainLifecycle() {
+        installStorageShim();
+        installBusShim();
+        init_main();
+        refreshConfig = async () => {};
+        globalThis.floatingButtonMountCount = 0;
+        mountFloatingButton = () => {
+          globalThis.floatingButtonMountCount++;
+          return () => globalThis.floatingButtonMountCount--;
+        };
+        main_exports.default.main();
+      },
       initPage() {
         init_trans();
         findTranslationCandidates = () => globalThis.candidates;
@@ -37,6 +50,55 @@ function setup() {
     { onParagraph(i, text) { ctx.output.push([i, text]); }, onPartial() {} }, signal);
   return ctx;
 }
+
+function lifecyclePage() {
+  const c = setup();
+  const events = new EventTarget();
+  c.document = { body: {} };
+  c.openPanel = () => {};
+  c.observerDisconnectCount = 0;
+  c.MutationObserver = class {
+    observe() {}
+    disconnect() { c.observerDisconnectCount++; }
+  };
+  c.addEventListener = events.addEventListener.bind(events);
+  // Node needs the object form to remove capture-phase listeners reliably.
+  c.removeEventListener = (type, listener, options) => events.removeEventListener(
+    type, listener, typeof options === 'boolean' ? { capture: options } : options);
+  c.dispatchWindowEvent = (type, properties) => events.dispatchEvent(Object.assign(new Event(type), properties));
+  c.windowListenerCount = type => getEventListeners(events, type).length;
+  c.initMainLifecycle();
+  return c;
+}
+
+test('BFCache pagehide preserves UI until a later ordinary pagehide', () => {
+  const c = lifecyclePage();
+  c.dispatchWindowEvent('pagehide', { persisted: true });
+  assert.equal(c.floatingButtonMountCount, 1);
+  c.dispatchWindowEvent('pageshow', { persisted: true });
+  c.dispatchWindowEvent('pageshow', { persisted: true });
+  assert.equal(c.floatingButtonMountCount, 1);
+  assert.equal(c.windowListenerCount('keydown'), 1);
+  assert.equal(c.windowListenerCount('pagehide'), 1);
+  assert.equal(c.observerDisconnectCount, 0);
+  c.dispatchWindowEvent('pagehide', { persisted: false });
+  assert.equal(c.floatingButtonMountCount, 0);
+  assert.equal(c.windowListenerCount('keydown'), 0);
+  assert.equal(c.windowListenerCount('pagehide'), 0);
+  assert.equal(c.observerDisconnectCount, 1);
+});
+
+test('ordinary pagehide disposes page UI', () => {
+  for (const properties of [{ persisted: false }, {}]) {
+    const c = lifecyclePage();
+    c.dispatchWindowEvent('pagehide', properties);
+    assert.equal(c.floatingButtonMountCount, 0);
+    assert.equal(c.windowListenerCount('keydown'), 0);
+    assert.equal(c.windowListenerCount('pagehide'), 0);
+    assert.equal(c.observerDisconnectCount, 1);
+  }
+});
+
 const frame = (i, text) => 'data: ' + JSON.stringify({ choices: [{ delta: {
   content: `<paragraph_${i}>${text}</paragraph_${i}>` } }] });
 

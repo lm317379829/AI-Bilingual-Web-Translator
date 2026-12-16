@@ -3224,7 +3224,12 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
             unmountFloat();
             window.removeEventListener("keydown", handlePageShortcut, true);
           };
-          window.addEventListener("pagehide", dispose, { once: true });
+          const onPageHide = (event) => {
+            if (event.persisted) return;
+            dispose();
+            window.removeEventListener("pagehide", onPageHide);
+          };
+          window.addEventListener("pagehide", onPageHide);
         }
       };
     }
