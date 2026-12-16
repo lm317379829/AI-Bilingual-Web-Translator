@@ -1,0 +1,20 @@
+# Keep test suites and fixtures local.
+test/
+tests/
+__tests__/
+__mocks__/
+__snapshots__/
+e2e/
+*.test.*
+*.spec.*
+test.*
+test-*
+test_*
+*-test.*
+*_test.*
+
+# Test reports and coverage
+coverage/
+.nyc_output/
+test-results/
+playwright-report/

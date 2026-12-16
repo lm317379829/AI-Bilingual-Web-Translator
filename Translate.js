@@ -2,7 +2,7 @@
 // @name         AI 网页双语翻译
 // @name:en      AI Bilingual Web Translator (Userscript)
 // @namespace    moyi-userscript
-// @version      0.1.10
+// @version      0.1.11
 // @description  网页双语翻译，支持谷歌翻译、OpenCode Go 和自定义 OpenAI 兼容接口。
 // @description:en  Bilingual web translation with Google Translate, OpenCode Go and custom OpenAI-compatible APIs.
 // @author       墨译
@@ -22,25 +22,36 @@
 // @updateURL    https://raw.githubusercontent.com/lm317379829/AI-Bilingual-Web-Translator/main/Translate.js
 // ==/UserScript==
 
-/* global GM_getValue, GM_setValue, GM_deleteValue, GM_addValueChangeListener, GM_xmlhttpRequest, GM_registerMenuCommand */
+/* eslint-env es2020 */
 "use strict";
 (() => {
   // Keep the storage and messaging adapters private to this userscript.
   const userscript = {};
   var __defProp = Object.defineProperty;
   var __getOwnPropNames = Object.getOwnPropertyNames;
-  var __defNormalProp = (obj, key, value) => key in obj ? __defProp(obj, key, { enumerable: true, configurable: true, writable: true, value }) : obj[key] = value;
+  var __defNormalProp = (obj, key, value) => {
+    if (key in obj) return __defProp(obj, key, { enumerable: true, configurable: true, writable: true, value });
+    obj[key] = value;
+    return value;
+  };
   var __esm = (fn, res, err) => function __init() {
     if (err) throw err[0];
+    if (!fn) return res;
     try {
-      return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
+      const init = fn[__getOwnPropNames(fn)[0]];
+      // Clear the initializer before calling it so circular imports cannot re-enter it.
+      fn = 0;
+      res = init(0);
+      return res;
     } catch (e) {
-      throw err = [e], e;
+      err = [e];
+      throw e;
     }
   };
   var __export = (target, all) => {
-    for (var name in all)
+    for (var name in all) {
       __defProp(target, name, { get: all[name], enumerable: true });
+    }
   };
   var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "symbol" ? key + "" : key, value);
 
@@ -1701,7 +1712,7 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
         let currentPreset = config.translationStyle;
         const presetGrid = el("div", { class: "preset-grid" });
         const presetButtons = [];
-        for (const preset of TRANSLATION_STYLE_PRESETS) {
+        TRANSLATION_STYLE_PRESETS.forEach((preset) => {
           const btn = el("button", { class: `preset-item${preset === currentPreset ? " selected" : ""}`, type: "button", text: STYLE_PRESET_LABELS[preset] ?? preset });
           btn.addEventListener("click", () => {
             currentPreset = preset;
@@ -1710,7 +1721,7 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
           });
           presetButtons.push(btn);
           presetGrid.append(btn);
-        }
+        });
         const colorInput = el("input", { type: "color", value: sanitizeTranslationColor(config.translationColor) });
         const swatchWrap = el("div", { class: "swatches" });
         for (const swatch of COLOR_SWATCHES) {
@@ -2015,7 +2026,7 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
         head.append(closeButton);
         const tabsNav = el("nav", { class: "tabs" });
         const body = el("main", { class: "body" });
-        for (const tab of TAB_DEFS) {
+        TAB_DEFS.forEach((tab) => {
           const btn = el("button", { class: `tab-btn${tab.id === activeTab ? " active" : ""}`, type: "button", text: tab.label });
           btn.dataset.tab = tab.id;
           btn.addEventListener("click", () => {
@@ -2024,7 +2035,7 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
             rerender();
           });
           tabsNav.append(btn);
-        }
+        });
         overlay.appendChild(panel);
         panel.append(head, tabsNav, body);
         overlay.addEventListener("click", (event) => {
@@ -2280,19 +2291,14 @@ ${models.slice(0, 60).map((m, i) => `${i + 1}. ${m}`).join("\n")}`, modelInput.v
           if (!isBlockElement(element) || !isCandidateContainer(element)) continue;
           const text = extractText(element, { maxCharacters: 8e3 });
           if (!isMeaningfulText(text)) continue;
-          const childBlocks = Array.from(element.children).filter(
-            (child) => child instanceof HTMLElement && isBlockElement(child)
-          );
-          if (childBlocks.some((child) => extractText(child, { maxCharacters: 8e3 }).length >= text.length * 0.8)) {
-            continue;
+          const childTextThreshold = text.length * 0.8;
+          let totalChildTextLength = 0;
+          for (const child of element.children) {
+            if (!(child instanceof HTMLElement) || !isBlockElement(child)) continue;
+            totalChildTextLength += extractText(child, { maxCharacters: 8e3 }).length;
+            if (totalChildTextLength >= childTextThreshold) break;
           }
-          const totalChildTextLength = childBlocks.reduce(
-            (sum, child) => sum + extractText(child, { maxCharacters: 8e3 }).length,
-            0
-          );
-          if (totalChildTextLength >= text.length * 0.8) {
-            continue;
-          }
+          if (totalChildTextLength >= childTextThreshold) continue;
           seen.add(element);
           markAncestors(element);
           candidates.push({
@@ -4793,7 +4799,7 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
   init_config();
   init_translationCache();
   var openPanel = () => {
-    void Promise.resolve().then(() => (init_settingsPanel(), settingsPanel_exports)).then(({ openSettingsPanel: openSettingsPanel2 }) => openSettingsPanel2());
+    void Promise.resolve().then(init_settingsPanel).then(() => settingsPanel_exports.openSettingsPanel());
   };
   var boot = async () => {
     installStorageShim();
@@ -4809,14 +4815,14 @@ ${paragraphs.map((p, i) => `<paragraph_${i + 1}>${p}</paragraph_${i + 1}>`).join
     main_exports.default.main();
     const registerMenuCommand = getRegisterMenuCommand();
     const translateNow = () => {
-      void Promise.resolve().then(() => (init_trans(), trans_exports)).then(({ translatePage: translatePage2 }) => {
-        translatePage2().catch((error) => {
+      void Promise.resolve().then(init_trans).then(() => {
+        trans_exports.translatePage().catch((error) => {
           console.error("[\u58A8\u8BD1] \u7FFB\u8BD1\u5931\u8D25", error);
         });
       });
     };
     const restoreNow = () => {
-      void Promise.resolve().then(() => (init_trans(), trans_exports)).then(({ restoreAllTranslations: restoreAllTranslations2 }) => restoreAllTranslations2());
+      void Promise.resolve().then(init_trans).then(() => trans_exports.restoreAllTranslations());
     };
     globalThis.__MOYI__ = { openPanel, translateNow, restoreNow };
     if (registerMenuCommand) {
