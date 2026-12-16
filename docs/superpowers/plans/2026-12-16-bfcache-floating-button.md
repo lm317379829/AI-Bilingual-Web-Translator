@@ -30,52 +30,50 @@
 
 **Files:**
 - Modify: `translation.test.cjs`
-- Modify: `Translate.js:3201-3227`
+- Modify: `Translate.js:3221-3232`
 
 **Interfaces:**
-- Test harness: extend `setup()` with `initMainLifecycle(): void`, `dispatchWindowEvent(type, event): void`, `windowListenerCount(type): number`, and `floatingButtonMountCount: number`. The harness stubs the button mount and tracks its unmount.
+- `setup()` exposes `initMainLifecycle()` to run the bundled page entry point with a stubbed button mount. Only `lifecyclePage()` adds the browser event fixture. It returns a context with `dispatchWindowEvent(type, properties)`, `windowListenerCount(type)`, `floatingButtonMountCount`, and `observerDisconnectCount`.
 - Production: the `pagehide` callback consumes the event; it returns without cleanup when `event.persisted` is truthy, and otherwise calls `dispose()` and removes its own listener.
 
-- [ ] **Step 1: Add failing lifecycle regression tests**
+- [x] **Step 1: Add failing lifecycle regression tests**
 
   Test `BFCache pagehide preserves UI until a later ordinary pagehide`: initialize the page, dispatch `pagehide` with `{ persisted: true }`, dispatch `pageshow` twice, assert `floatingButtonMountCount === 1`, `windowListenerCount('keydown') === 1`, and `windowListenerCount('pagehide') === 1`; then dispatch `pagehide` with `{ persisted: false }` and assert the button and both listener counts are zero.
 
   Test `ordinary pagehide disposes page UI`: on fresh page instances, dispatch `{ persisted: false }` and `{}` respectively, then assert `floatingButtonMountCount === 0` and `windowListenerCount('keydown') === 0`.
 
-- [ ] **Step 2: Run the lifecycle tests and verify the current code fails**
+- [x] **Step 2: Run the lifecycle tests and verify the original code fails**
 
   Run: `node --test --test-name-pattern="pagehide" translation.test.cjs`
 
-  Expected: the BFCache test fails because the current unconditional handler disposes on `{ persisted: true }`; ordinary cleanup assertions pass.
+  With the script from `4e379d7`, the BFCache test found zero mounted controls immediately after `pagehide` with `{ persisted: true }`. Ordinary cleanup passed.
 
-- [ ] **Step 3: Implement the persisted-aware `pagehide` handler in `Translate.js`**
+- [x] **Step 3: Implement the persisted-aware `pagehide` handler in `Translate.js`**
 
   Keep the handler registered across `persisted: true` events (do not use `{ once: true }`). On a non-persisted event, call `dispose()` and remove the `pagehide` handler so cleanup happens once.
 
-- [ ] **Step 4: Run the focused and complete regression suites**
+- [x] **Step 4: Run the focused and complete regression suites**
 
   Run: `node --test --test-name-pattern="pagehide" translation.test.cjs`
 
-  Expected: both lifecycle tests pass.
+  Both lifecycle tests passed.
 
   Run: `node --test translation.test.cjs`
 
-  Expected: all tests pass.
+  All 25 tests passed with no skips.
 
-- [ ] **Step 5: Check userscript syntax**
+- [x] **Step 5: Check userscript syntax**
 
   Run: `node --check Translate.js`
 
-  Expected: exit code 0.
+  The syntax check exited with code 0.
 
-- [ ] **Step 6: Verify the Edge lifecycle**
+- [x] **Step 6: Verify the Edge lifecycle**
 
-  Run the existing temporary Edge reproduction with BFCache `pagehide`/`pageshow` events, plus the ordinary final `pagehide` case.
+  Edge 159.0.4402.55 restored two local test pages during back, forward, and back navigation. Each trusted `pageshow` had `persisted` set to `true`. Each page kept its original button, the shortcut triggered a mocked translation, and the translation survived the second restoration. A synthetic non-persisted `pagehide` removed the button. Edge reported no page errors.
 
-  Expected: the control remains mounted after restoration, is not duplicated, cleans up after a non-persisted hide, and the browser reports no page errors.
-
-- [ ] **Step 7: Review and commit the local change**
+- [x] **Step 7: Review and commit the local change**
 
   Run: `git diff --check`
 
-  Expected: no whitespace errors. Review the final diff, then commit the source, regression tests, spec, and plan locally. Do not push.
+  The whitespace check passed. Local commit `d5b74aa` contains the fix, regression tests, spec, and plan.
